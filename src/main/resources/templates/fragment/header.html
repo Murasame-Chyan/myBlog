@@ -466,8 +466,16 @@
             </div>
             <!-- 邮箱 -->
             <div class="edit-profile-field">
-                <div class="edit-profile-label">邮箱</div>
-                <input type="email" class="edit-profile-input" id="editEmail" th:value="${currentUser.email}" maxlength="255" placeholder="输入邮箱">
+                <div class="edit-profile-label">邮箱（登录账号，修改需验证新邮箱）</div>
+                <input type="email" class="edit-profile-input" id="editEmail" th:value="${currentUser.email}"
+                       maxlength="255" placeholder="输入邮箱" oninput="editEmailChanged()">
+                <div id="editEmailCodeRow" style="display:none;gap:8px;margin-top:6px;align-items:center;">
+                    <input type="text" class="edit-profile-input" id="editEmailCode" maxlength="6"
+                           placeholder="新邮箱验证码" style="flex:1;">
+                    <button type="button" class="edit-avatar-upload-btn" id="editEmailCodeBtn"
+                            onclick="sendEditEmailCode()">发送验证码</button>
+                </div>
+                <div id="editEmailHint" style="font-size:0.72rem;color:rgba(255,255,255,0.35);margin-top:4px;"></div>
             </div>
             <!-- 性别 -->
             <div class="edit-profile-field">
@@ -657,10 +665,72 @@
 <script>
     // ===== 编辑资料模态框 =====
     function openEditProfileModal() {
+        var emailInput = document.getElementById('editEmail');
+        if (emailInput) {
+            _editEmailCodeOriginal = String(emailInput.value || '').trim().toLowerCase();
+        }
+        var codeRowInit = document.getElementById('editEmailCodeRow');
+        if (codeRowInit) {
+            codeRowInit.style.display = 'none';
+        }
         document.getElementById('editProfileOverlay').classList.add('active');
     }
     function closeEditProfileModal() {
         document.getElementById('editProfileOverlay').classList.remove('active');
+    }
+
+    var _editEmailCodeOriginal = '';
+    function editEmailChanged() {
+        var input = document.getElementById('editEmail');
+        var row = document.getElementById('editEmailCodeRow');
+        var hint = document.getElementById('editEmailHint');
+        if (!input || !row) {
+            return false;
+        }
+        if (!_editEmailCodeOriginal) {
+            _editEmailCodeOriginal = String(input.defaultValue || '').trim().toLowerCase();
+        }
+        var changed = String(input.value || '').trim().toLowerCase() !== _editEmailCodeOriginal;
+        row.style.display = changed ? 'flex' : 'none';
+        if (hint) {
+            hint.textContent = changed ? '邮箱是登录账号，修改前需要获取并输入新邮箱验证码' : '';
+        }
+        return changed;
+    }
+
+    function sendEditEmailCode() {
+        var email = document.getElementById('editEmail').value.trim();
+        if (!email) {
+            showToast('请先填写新邮箱', 'warning');
+            return;
+        }
+        var btn = document.getElementById('editEmailCodeBtn');
+        if (btn) {
+            btn.disabled = true;
+        }
+        var form = new URLSearchParams();
+        form.append('email', email);
+        authFetch('/auth/send-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form.toString()
+        }).then(function (res) {
+            return res.json();
+        }).then(function (data) {
+            if (data.code === 200) {
+                showToast('验证码已发送到新邮箱', 'success');
+            } else {
+                showToast(data.msg || '验证码发送失败', 'error');
+            }
+        }).catch(function () {
+            showToast('网络错误', 'error');
+        }).finally(function () {
+            setTimeout(function () {
+                if (btn) {
+                    btn.disabled = false;
+                }
+            }, 60000);
+        });
     }
 
     function saveEditProfile() {
@@ -672,6 +742,11 @@
         formData.append('nickname', document.getElementById('editNickname').value.trim());
         formData.append('intro', document.getElementById('editIntro').value.trim());
         formData.append('email', document.getElementById('editEmail').value.trim());
+        var codeRow = document.getElementById('editEmailCodeRow');
+        if (codeRow && codeRow.style.display !== 'none') {
+            var codeInput = document.getElementById('editEmailCode');
+            formData.append('emailCode', codeInput ? codeInput.value.trim() : '');
+        }
         formData.append('gender', document.getElementById('editGender').value);
         formData.append('githubUsername', document.getElementById('editGithub').value.trim());
         var githubToken = document.getElementById('editGithubToken').value.trim();

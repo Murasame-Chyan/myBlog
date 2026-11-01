@@ -1,5 +1,9 @@
 package com.murasame.controller.admin;
 
+import com.murasame.entity.SysRole;
+import com.murasame.util.EmailUtil;
+import java.util.List;
+
 import com.murasame.config.JwtProperties;
 import com.murasame.entity.Users;
 import com.murasame.mapper.MenuMapper;
@@ -81,13 +85,21 @@ public class AdminAuthController {
             @RequestParam String captchaToken,
             HttpServletResponse response,
             HttpServletRequest request) {
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
         String lockMsg = loginAttemptService.checkLocked(email);
         if (lockMsg != null) return ReturnUtil.error(lockMsg);
 
         String captchaKey = "captcha:" + captchaToken;
         String stored = stringRedisTemplate.opsForValue().get(captchaKey);
         if (stored == null) return ReturnUtil.error("验证码已过期，请刷新后重试");
-        if (!captchaCode.equalsIgnoreCase(stored)) return ReturnUtil.error("图形验证码错误");
+        if (!captchaCode.equalsIgnoreCase(stored)) {
+            // 验证码一次性：失败立即作废
+            stringRedisTemplate.delete(captchaKey);
+            return ReturnUtil.error("图形验证码错误");
+        }
         stringRedisTemplate.delete(captchaKey);
 
         Users user = userService.login(email, password);
@@ -98,6 +110,16 @@ public class AdminAuthController {
         }
 
         loginAttemptService.resetAttempts(email);
+
+        // 仅允许拥有管理员角色的账号登录后台（防止任意注册用户拿到后台 token）
+        List<SysRole> roles = roleMapper.findByUserId(user.getId());
+        boolean isAdmin = roles != null && roles.stream().anyMatch(role ->
+                "ROLE_ADMIN".equals(role.getCode()) || "ROLE_SUPER_ADMIN".equals(role.getCode()));
+        if (!isAdmin) {
+            loginLogService.recordLogin(user.getId(), user.getEmail(), 0, request);
+            return ReturnUtil.forbidden("无后台访问权限");
+        }
+
         loginLogService.recordLogin(user.getId(), user.getEmail(), 1, request);
 
         // 双 Cookie 投递：access_token Path=/，refresh_token Path=/auth/refresh

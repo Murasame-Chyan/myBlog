@@ -1,6 +1,7 @@
 package com.murasame.config;
 
 import com.murasame.service.PermissionService;
+import com.murasame.service.TokenRevocationService;
 import com.murasame.service.UserService;
 import com.murasame.util.CookieUtil;
 import com.murasame.util.JwtUtil;
@@ -10,6 +11,7 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -36,6 +38,11 @@ public class SecurityConfiguration {
     private final CookieUtil cookieUtil;
     private final JwtProperties jwtProperties;
     private final PermissionService permissionService;
+    private final TokenRevocationService tokenRevocationService;
+
+    /** 认证相关 Redis 故障策略：open=放行保可用（默认）；closed=拒绝保安全 */
+    @Value("${security.auth.redis-failure-mode:open}")
+    private String redisFailureMode;
 
     public SecurityConfiguration(JwtUtil jwtUtil,
                                  JwtAuthenticationEntryPoint entryPoint,
@@ -43,7 +50,8 @@ public class SecurityConfiguration {
                                  UserService userService,
                                  CookieUtil cookieUtil,
                                  JwtProperties jwtProperties,
-                                 PermissionService permissionService) {
+                                 PermissionService permissionService,
+                                 TokenRevocationService tokenRevocationService) {
         this.jwtUtil = jwtUtil;
         this.entryPoint = entryPoint;
         this.redisTemplate = redisTemplate;
@@ -51,12 +59,18 @@ public class SecurityConfiguration {
         this.cookieUtil = cookieUtil;
         this.jwtProperties = jwtProperties;
         this.permissionService = permissionService;
+        this.tokenRevocationService = tokenRevocationService;
     }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        // 收紧跨域白名单（同源部署时这些其实用不到；保留本地开发与正式域名）
+        config.setAllowedOriginPatterns(List.of(
+                "https://www.murasameblog.top",
+                "https://murasameblog.top",
+                "http://localhost:8080",
+                "http://127.0.0.1:8080"));
         config.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(false);
@@ -109,7 +123,7 @@ public class SecurityConfiguration {
                             response.getWriter().write("{\"code\":403,\"msg\":\"权限不足\"}");
                         }))
                 .headers(headers -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin))
-                .addFilterBefore(new JwtAuthenticationFilter(jwtUtil, redisTemplate, userService, cookieUtil, jwtProperties, permissionService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtAuthenticationFilter(jwtUtil, redisTemplate, userService, cookieUtil, jwtProperties, permissionService, tokenRevocationService, redisFailureMode), UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
 

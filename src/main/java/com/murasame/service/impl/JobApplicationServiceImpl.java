@@ -348,13 +348,17 @@ public class JobApplicationServiceImpl implements JobApplicationService {
         return builder.toString();
     }
 
-    /** CSV 字段转义：含逗号/引号/换行时用双引号包裹，内部双引号翻倍 */
+    /** CSV 字段转义：含逗号/引号/换行时用双引号包裹；并防公式注入（= + - @ 开头加前置单引号） */
     private static String csv(Object value) {
         if (value == null) {
             return "";
         }
         String text = String.valueOf(value);
         String quote = String.valueOf((char) 34);
+        boolean formula = !text.isEmpty() && "=+-@".indexOf(text.charAt(0)) >= 0;
+        if (formula) {
+            return "'" + quote + text + quote;
+        }
         if (text.indexOf(',') >= 0 || text.indexOf(quote) >= 0
                 || text.indexOf(10) >= 0 || text.indexOf(13) >= 0) {
             text = quote + text.replace(quote, quote + quote) + quote;

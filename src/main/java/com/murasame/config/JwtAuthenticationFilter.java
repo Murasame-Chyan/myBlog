@@ -2,6 +2,7 @@ package com.murasame.config;
 
 import com.murasame.entity.Users;
 import com.murasame.service.PermissionService;
+import com.murasame.service.TokenRevocationService;
 import com.murasame.service.UserService;
 import com.murasame.util.CookieUtil;
 import com.murasame.util.JwtUtil;
@@ -21,7 +22,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.Collections;
+import java.util.Date;
 
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -35,16 +36,23 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final CookieUtil cookieUtil;
     private final JwtProperties jwtProperties;
     private final PermissionService permissionService;
+    private final TokenRevocationService tokenRevocationService;
+    /** true=Redis 故障时放行（fail-open，保可用）；false=拒绝（fail-closed，保安全） */
+    private final boolean redisFailOpen;
 
     public JwtAuthenticationFilter(JwtUtil jwtUtil, StringRedisTemplate redisTemplate,
                                    UserService userService, CookieUtil cookieUtil,
-                                   JwtProperties jwtProperties, PermissionService permissionService) {
+                                   JwtProperties jwtProperties, PermissionService permissionService,
+                                   TokenRevocationService tokenRevocationService,
+                                   String redisFailureMode) {
         this.jwtUtil = jwtUtil;
         this.redisTemplate = redisTemplate;
         this.userService = userService;
         this.cookieUtil = cookieUtil;
         this.jwtProperties = jwtProperties;
         this.permissionService = permissionService;
+        this.tokenRevocationService = tokenRevocationService;
+        this.redisFailOpen = !"closed".equalsIgnoreCase(redisFailureMode);
     }
 
     @Override
@@ -56,45 +64,42 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             token = extractFromCookie(request);
         }
 
-        if (token == null) {
-            log.debug("No JWT found for request: {} {}", request.getMethod(), request.getRequestURI());
-        } else if (!jwtUtil.isValidToken(token)) {
-            log.debug("Invalid JWT for request: {} {}", request.getMethod(), request.getRequestURI());
-        } else if (!jwtUtil.isAccessToken(token)) {
-            log.debug("Non-access token for request: {} {}", request.getMethod(), request.getRequestURI());
-        }
-
         if (token != null && jwtUtil.isValidToken(token) && jwtUtil.isAccessToken(token)) {
             String jti = jwtUtil.getJti(token);
-            if (jti != null && Boolean.TRUE.equals(redisTemplate.hasKey("jwt:blacklist:" + jti))) {
+            if (jti != null && isBlacklisted(jti)) {
                 log.debug("Token jti={} is blacklisted", jti);
                 filterChain.doFilter(request, response);
                 return;
             }
 
             Claims claims = jwtUtil.parseToken(token);
-            // JJWT 序列化时小数值可能存为 Integer，统一按 Number 转换避免类型不匹配
             Long userId = null;
             Object uid = claims.get("userId");
             if (uid instanceof Number) {
                 userId = ((Number) uid).longValue();
             }
-            // 从数据库加载完整用户信息，确保头像、简介、性别、GitHub 等字段可用
             Users user = userId != null ? userService.getUserById(userId) : null;
+            Date issuedAt = claims.getIssuedAt();
+
+            // 封禁/已吊销 token 不再认证
+            if (user != null && isDisabled(user)) {
+                log.debug("JWT user disabled: userId={}", userId);
+                user = null;
+            }
+            if (user != null && tokenRevocationService.isRevoked(user.getId(), issuedAt)) {
+                log.debug("JWT revoked by user-level cutoff: userId={}", userId);
+                user = null;
+            }
 
             if (user != null) {
                 request.setAttribute("currentUser", user);
-
-                // 将认证写入 SecurityContext，使 Spring Security URL 规则（authenticated()）生效
                 UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                         user, null,
                         permissionService.getUserPermissionCodes(user.getId())
                                 .stream()
                                 .map(SimpleGrantedAuthority::new)
                                 .toList());
-
                 SecurityContextHolder.getContext().setAuthentication(auth);
-
                 log.debug("JWT authenticated: userId={}", user.getId());
             }
         }
@@ -107,6 +112,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    private boolean isDisabled(Users user) {
+        return user.getStatus() != null && user.getStatus() == 1;
+    }
+
+    /** Redis 黑名单检查：异常时按配置 fail-open / fail-closed */
+    private boolean isBlacklisted(String jti) {
+        try {
+            return Boolean.TRUE.equals(redisTemplate.hasKey("jwt:blacklist:" + jti));
+        } catch (Exception e) {
+            if (redisFailOpen) {
+                log.warn("Blacklist check skipped (Redis unavailable, fail-open): {}", e.getMessage());
+                return false;
+            }
+            log.error("Blacklist check failed (Redis unavailable, fail-closed): {}", e.getMessage());
+            return true;
+        }
+    }
+
     // 尝试用 refresh_token 静默续期，成功则设置 currentUser 和 SecurityContext
     private void trySilentRefresh(HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = extractRefreshTokenFromCookie(request);
@@ -115,13 +138,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String rtJti = jwtUtil.getJti(refreshToken);
-        if (rtJti == null) return;
+        if (rtJti == null) {
+            return;
+        }
+        Date refreshIssuedAt = jwtUtil.getIssuedAt(refreshToken);
 
         Long userId = null;
-
         try {
-            if (Boolean.TRUE.equals(redisTemplate.hasKey("jwt:blacklist:" + rtJti))) {
-                // 已被拉黑 → 可能是并发请求，尝试读取 refresh-result
+            if (isBlacklisted(rtJti)) {
                 String cached = redisTemplate.opsForValue().get("jwt:refresh-result:" + rtJti);
                 if (cached != null) {
                     try {
@@ -130,43 +154,41 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     }
                 }
             } else {
-                // 未被拉黑 → 执行续期
                 userId = jwtUtil.getUserIdFromToken(refreshToken);
                 if (userId != null) {
-                    // 先存结果（供并发请求回退读取）
+                    Users checkUser = userService.getUserById(userId);
+                    if (checkUser == null || isDisabled(checkUser)
+                            || tokenRevocationService.isRevoked(userId, refreshIssuedAt)) {
+                        clearAuthCookies(response);
+                        return;
+                    }
                     redisTemplate.opsForValue().set(
                             "jwt:refresh-result:" + rtJti,
                             userId.toString(),
                             Duration.ofSeconds(30));
-                    // 再拉黑旧 refresh_token
                     long remaining = jwtUtil.getRemainingMillis(refreshToken);
                     if (remaining > 0) {
                         redisTemplate.opsForValue().set(
                                 "jwt:blacklist:" + rtJti, "1",
                                 Duration.ofMillis(remaining));
                     }
-                    // 签发新 token 对
-                    Users user = userService.getUserById(userId);
-                    if (user != null) {
-                        String newAT = jwtUtil.generateAccessToken(user.getId(), user.getEmail(), user.getNickname());
-                        String newRT = jwtUtil.generateRefreshToken(user.getId());
-                        cookieUtil.writeAccessToken(response, newAT, (int) (jwtProperties.getAccessTokenExpiration() / 1000));
-                        cookieUtil.writeRefreshToken(response, newRT, (int) (jwtProperties.getRefreshTokenExpiration() / 1000));
-                        log.debug("JWT silent refresh: userId={}", user.getId());
-                    }
+                    String newAT = jwtUtil.generateAccessToken(checkUser.getId(), checkUser.getEmail(), checkUser.getNickname());
+                    String newRT = jwtUtil.generateRefreshToken(checkUser.getId());
+                    cookieUtil.writeAccessToken(response, newAT, (int) (jwtProperties.getAccessTokenExpiration() / 1000));
+                    cookieUtil.writeRefreshToken(response, newRT, (int) (jwtProperties.getRefreshTokenExpiration() / 1000));
+                    log.debug("JWT silent refresh: userId={}", checkUser.getId());
                 }
             }
         } catch (Exception e) {
-            // Redis 不可用时降级：跳过续期，用户需手动登录
             log.warn("Silent refresh failed (Redis may be unavailable): {}", e.getMessage());
             return;
         }
 
-        // 认证用户
         if (userId != null) {
             try {
                 Users user = userService.getUserById(userId);
-                if (user != null) {
+                if (user != null && !isDisabled(user)
+                        && !tokenRevocationService.isRevoked(userId, refreshIssuedAt)) {
                     request.setAttribute("currentUser", user);
                     UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                             user, null,
@@ -179,6 +201,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (Exception e) {
                 log.warn("Failed to load user during silent refresh: {}", e.getMessage());
             }
+        }
+    }
+
+    private void clearAuthCookies(HttpServletResponse response) {
+        try {
+            cookieUtil.clearAccessToken(response);
+            cookieUtil.clearRefreshToken(response);
+        } catch (Exception e) {
+            log.debug("Failed to clear auth cookies: {}", e.getMessage());
         }
     }
 

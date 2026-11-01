@@ -5,8 +5,10 @@ import com.murasame.entity.Users;
 import com.murasame.service.LoginAttemptService;
 import com.murasame.service.LoginLogService;
 import com.murasame.service.MailService;
+import com.murasame.service.TokenRevocationService;
 import com.murasame.service.UserService;
 import com.murasame.util.CaptchaUtil;
+import com.murasame.util.EmailUtil;
 import com.murasame.util.JwtUtil;
 import com.murasame.util.ReturnUtil;
 
@@ -58,6 +60,9 @@ public class AuthController {
     private JwtProperties jwtProperties;
 
     @Resource
+    private TokenRevocationService tokenRevocationService;
+
+    @Resource
     private com.murasame.util.CookieUtil cookieUtil;
 
     // 登录：验证码校验 → 锁定检查 → 密码验证 → 写双 HttpOnly Cookie（access_token + refresh_token）
@@ -76,13 +81,22 @@ public class AuthController {
             HttpServletResponse response,
             HttpServletRequest request) {
 
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
+
         String lockMsg = loginAttemptService.checkLocked(email);
         if (lockMsg != null) return ReturnUtil.error(lockMsg);
 
         String captchaKey = "captcha:" + captchaToken;
         String stored = stringRedisTemplate.opsForValue().get(captchaKey);
         if (stored == null) return ReturnUtil.error("验证码已过期，请刷新后重试");
-        if (!captchaCode.equalsIgnoreCase(stored)) return ReturnUtil.error("图形验证码错误");
+        if (!captchaCode.equalsIgnoreCase(stored)) {
+            // 验证码一次性：失败立即作废，避免同一 token 被反复猜测
+            stringRedisTemplate.delete(captchaKey);
+            return ReturnUtil.error("图形验证码错误");
+        }
         stringRedisTemplate.delete(captchaKey);
 
         Users user = userService.login(email, password);
@@ -117,11 +131,14 @@ public class AuthController {
             @NotBlank @RequestParam String emailCode,
             HttpServletResponse response) {
 
-        String emailCodeKey = "email:code:" + email;
-        String stored = stringRedisTemplate.opsForValue().get(emailCodeKey);
-        if (stored == null) return ReturnUtil.error("邮箱验证码已过期，请重新获取");
-        if (!emailCode.equals(stored)) return ReturnUtil.error("邮箱验证码错误");
-        stringRedisTemplate.delete(emailCodeKey);
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
+        String codeError = verifyEmailCode("email:code:", email, emailCode);
+        if (codeError != null) {
+            return ReturnUtil.error(codeError);
+        }
 
         try {
             Users user = userService.register(email, nickname, password);
@@ -142,7 +159,13 @@ public class AuthController {
 
     // 图形验证码：返回 captchaToken 响应头 + 图片
     @GetMapping("/captcha")
-    public void captcha(HttpServletResponse response) throws IOException {
+    public void captcha(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (!allowByIp(request, "rate:captcha:", 30, 60)) {
+            response.setStatus(429);
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().write("too many requests");
+            return;
+        }
         String captchaToken = UUID.randomUUID().toString().replace("-", "");
         String code = CaptchaUtil.generateCode();
         stringRedisTemplate.opsForValue().set("captcha:" + captchaToken, code, Duration.ofMinutes(5));
@@ -158,7 +181,16 @@ public class AuthController {
     @ResponseBody
     @PostMapping("/send-code")
     public Map<String, Object> sendCode(
-            @NotBlank @Email @Size(max = 255) @RequestParam String email) {
+            @NotBlank @Email @Size(max = 255) @RequestParam String email,
+            HttpServletRequest request) {
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
+        if (!allowByIp(request, "rate:email-code:", 5, 60)) {
+            return ReturnUtil.error("请求过于频繁，请稍后再试");
+        }
+        stringRedisTemplate.delete("email:code:attempts:" + email);
         String limitKey = "email:code:limit:" + email;
         if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(limitKey))) {
             Long remaining = stringRedisTemplate.getExpire(limitKey, java.util.concurrent.TimeUnit.SECONDS);
@@ -179,8 +211,17 @@ public class AuthController {
     @ResponseBody
     @PostMapping("/send-reset-code")
     public Map<String, Object> sendResetCode(
-            @NotBlank @Email @Size(max = 255) @RequestParam String email) {
+            @NotBlank @Email @Size(max = 255) @RequestParam String email,
+            HttpServletRequest request) {
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
+        if (!allowByIp(request, "rate:email-reset:", 5, 60)) {
+            return ReturnUtil.error("请求过于频繁，请稍后再试");
+        }
         if (userService.getUserByEmail(email) == null) return ReturnUtil.error("该邮箱未注册");
+        stringRedisTemplate.delete("email:code:attempts:" + email);
         String limitKey = "email:reset:limit:" + email;
         if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(limitKey))) {
             Long remaining = stringRedisTemplate.getExpire(limitKey, java.util.concurrent.TimeUnit.SECONDS);
@@ -203,16 +244,27 @@ public class AuthController {
     public Map<String, Object> resetPassword(
             @NotBlank @Email @Size(max = 255) @RequestParam String email,
             @NotBlank @Size(min = 6, max = 255) @RequestParam String newPassword,
-            @NotBlank @RequestParam String emailCode) {
-        String resetKey = "email:reset:" + email;
-        String stored = stringRedisTemplate.opsForValue().get(resetKey);
-        if (stored == null) return ReturnUtil.error("邮箱验证码已过期，请重新获取");
-        if (!emailCode.equals(stored)) return ReturnUtil.error("邮箱验证码错误");
-        stringRedisTemplate.delete(resetKey);
+            @NotBlank @RequestParam String emailCode,
+            HttpServletResponse response) {
+        email = EmailUtil.normalize(email);
+        if (email == null) {
+            return ReturnUtil.error("邮箱格式不正确");
+        }
+        String codeError = verifyEmailCode("email:reset:", email, emailCode);
+        if (codeError != null) {
+            return ReturnUtil.error(codeError);
+        }
+        Users user = userService.getUserByEmail(email);
         try {
             userService.resetPassword(email, newPassword);
         } catch (IllegalArgumentException e) {
             return ReturnUtil.error(e.getMessage());
+        }
+        if (user != null) {
+            // 密码已重置：吊销该用户此前签发的全部 token，并清理当前浏览器 Cookie
+            tokenRevocationService.revokeAllBefore(user.getId());
+            cookieUtil.clearAccessToken(response);
+            cookieUtil.clearRefreshToken(response);
         }
         return ReturnUtil.success("密码重置成功");
     }
@@ -303,6 +355,16 @@ public class AuthController {
 
         Users user = userService.getUserById(userId);
         if (user == null) return ReturnUtil.error("用户不存在");
+        if (user.getStatus() != null && user.getStatus() == 1) {
+            cookieUtil.clearAccessToken(response);
+            cookieUtil.clearRefreshToken(response);
+            return ReturnUtil.error("账号已被禁用");
+        }
+        if (tokenRevocationService.isRevoked(user.getId(), jwtUtil.getIssuedAt(refreshToken))) {
+            cookieUtil.clearAccessToken(response);
+            cookieUtil.clearRefreshToken(response);
+            return ReturnUtil.error("登录状态已失效，请重新登录");
+        }
 
         // 旧 refresh token 加入黑名单
         blacklistToken(refreshToken);
@@ -314,6 +376,61 @@ public class AuthController {
         cookieUtil.writeRefreshToken(response, newRefreshToken, (int)(jwtProperties.getRefreshTokenExpiration() / 1000));
 
         return ReturnUtil.success("令牌已刷新");
+    }
+
+    // ==================== 认证加固辅助 ====================
+
+    /** 校验邮箱验证码：失败计数达 5 次即作废验证码，成功则删除 */
+    private String verifyEmailCode(String keyPrefix, String email, String code) {
+        String codeKey = keyPrefix + email;
+        String attemptKey = "email:code:attempts:" + email;
+        String stored = stringRedisTemplate.opsForValue().get(codeKey);
+        if (stored == null) {
+            return "邮箱验证码已过期，请重新获取";
+        }
+        String attempts = stringRedisTemplate.opsForValue().get(attemptKey);
+        if (attempts != null) {
+            try {
+                if (Integer.parseInt(attempts) >= 5) {
+                    stringRedisTemplate.delete(codeKey);
+                    stringRedisTemplate.delete(attemptKey);
+                    return "验证码错误次数过多，请重新获取";
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (!code.equals(stored)) {
+            Long count = stringRedisTemplate.opsForValue().increment(attemptKey);
+            if (count != null && count == 1) {
+                stringRedisTemplate.expire(attemptKey, Duration.ofMinutes(5));
+            }
+            return "邮箱验证码错误";
+        }
+        stringRedisTemplate.delete(codeKey);
+        stringRedisTemplate.delete(attemptKey);
+        return null;
+    }
+
+    /** 简易 IP 维度限流：窗口期内超过 limit 次返回 false */
+    private boolean allowByIp(HttpServletRequest request, String keyPrefix, int limit, int windowSeconds) {
+        try {
+            String key = keyPrefix + getClientIp(request);
+            Long count = stringRedisTemplate.opsForValue().increment(key);
+            if (count != null && count == 1) {
+                stringRedisTemplate.expire(key, Duration.ofSeconds(windowSeconds));
+            }
+            return count == null || count <= limit;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private String getClientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
     }
 
     // 从 Cookie 提取 refresh_token（路径限制为 /auth/refresh，仅在该路径下携带）

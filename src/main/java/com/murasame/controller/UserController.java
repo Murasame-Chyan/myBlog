@@ -1,5 +1,8 @@
 package com.murasame.controller;
 
+import com.murasame.util.EmailUtil;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
 import com.murasame.domain.vo.BlogBriefVO;
 import com.murasame.domain.vo.CommentVO;
 import com.murasame.entity.Achievement;
@@ -65,6 +68,9 @@ public class UserController {
 
 	@Resource
 	private AchievementService achievementService;
+
+	@Resource
+	private StringRedisTemplate stringRedisTemplate;
 
 	@ResponseBody
 	@PostMapping("/comment/add")
@@ -267,10 +273,31 @@ public class UserController {
 			@Size(max = 255, message = "GitHub用户名不能超过255个字符")
 			@RequestParam(required = false) String githubUsername,
 			@RequestParam(required = false) String githubToken,
+			@RequestParam(required = false) String emailCode,
 			HttpServletRequest request) {
 		Users currentUser = authHelper.getCurrentUser(request);
 		if (currentUser == null) {
 			return ReturnUtil.unauthorized("请先登录");
+		}
+		// 邮箱是登录标识：变更前必须验证新邮箱（验证码发送到新邮箱）
+		String normalizedEmail = EmailUtil.normalize(email);
+		if (normalizedEmail == null) {
+			return ReturnUtil.error("邮箱格式不正确");
+		}
+		String currentEmail = EmailUtil.normalize(currentUser.getEmail());
+		if (!normalizedEmail.equals(currentEmail)) {
+			if (emailCode == null || emailCode.isBlank()) {
+				return ReturnUtil.error("修改邮箱需要先验证新邮箱");
+			}
+			String codeKey = "email:code:" + normalizedEmail;
+			String stored = stringRedisTemplate.opsForValue().get(codeKey);
+			if (stored == null) {
+				return ReturnUtil.error("邮箱验证码已过期，请重新获取");
+			}
+			if (!emailCode.equals(stored)) {
+				return ReturnUtil.error("邮箱验证码错误");
+			}
+			stringRedisTemplate.delete(codeKey);
 		}
 		// 将分散的请求参数组装为Users对象，便于Service层统一处理
 		try {
@@ -278,7 +305,7 @@ public class UserController {
 			user.setId(currentUser.getId());
 			user.setNickname(nickname);
 			user.setIntro(intro);
-			user.setEmail(email);
+			user.setEmail(normalizedEmail);
 			user.setGender(gender);
 			user.setGithubUsername(githubUsername);
 			if (githubToken != null && !githubToken.isBlank()) {

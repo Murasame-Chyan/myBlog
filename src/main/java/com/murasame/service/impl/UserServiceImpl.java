@@ -1,5 +1,7 @@
 package com.murasame.service.impl;
 
+import com.murasame.util.EmailUtil;
+
 import com.murasame.entity.Users;
 import com.murasame.mapper.UserMapper;
 import com.murasame.service.UserService;
@@ -41,6 +43,7 @@ public class UserServiceImpl implements UserService {
 
 	@Override
 	public Users register(String email, String nickname, String password) {
+		email = EmailUtil.normalize(email);
 		if (email == null || email.isBlank()) {
 			throw new IllegalArgumentException("邮箱不能为空");
 		}
@@ -110,6 +113,7 @@ public class UserServiceImpl implements UserService {
 
 	@Override
 	public Users login(String email, String password) {
+		email = EmailUtil.normalize(email);
 		if (email == null || email.isBlank() || password == null || password.isBlank()) {
 			return null;
 		}
@@ -129,7 +133,7 @@ public class UserServiceImpl implements UserService {
 
 	@Override
 	public Users getUserByEmail(String email) {
-		return userMapper.getUserByEmail(email);
+		return userMapper.getUserByEmail(EmailUtil.normalize(email));
 	}
 
 	// 经验值等级体系：6级，阈值 993-5461-11451-23333-36666，上限 999999
@@ -181,6 +185,7 @@ public class UserServiceImpl implements UserService {
 
 	@Override
 	public void resetPassword(String email, String newPassword) {
+		email = EmailUtil.normalize(email);
 		if (email == null || email.isBlank()) {
 			throw new IllegalArgumentException("邮箱不能为空");
 		}

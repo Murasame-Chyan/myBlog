@@ -2,6 +2,7 @@ package com.murasame.config;
 
 import com.murasame.entity.Users;
 import com.murasame.service.PermissionService;
+import com.murasame.service.TokenRevocationService;
 import com.murasame.service.UserService;
 import com.murasame.util.CookieUtil;
 import com.murasame.util.JwtUtil;
@@ -30,6 +31,7 @@ class JwtAuthenticationFilterTest {
     private UserService userService;
     private CookieUtil cookieUtil;
     private PermissionService permissionService;
+    private TokenRevocationService tokenRevocationService;
 
     @BeforeEach
     void setUp() {
@@ -49,7 +51,9 @@ class JwtAuthenticationFilterTest {
         permissionService = mock(PermissionService.class);
         // 默认返回空权限集合，避免 null.stream() 触发 NPE
         when(permissionService.getUserPermissionCodes(anyLong())).thenReturn(Collections.emptySet());
-        filter = new JwtAuthenticationFilter(jwtUtil, redisTemplate, userService, cookieUtil, props, permissionService);
+        tokenRevocationService = mock(TokenRevocationService.class);
+        filter = new JwtAuthenticationFilter(jwtUtil, redisTemplate, userService, cookieUtil, props,
+                permissionService, tokenRevocationService, "open");
         SecurityContextHolder.clearContext();
     }
 

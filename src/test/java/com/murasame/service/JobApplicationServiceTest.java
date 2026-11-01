@@ -249,6 +249,13 @@ class JobApplicationServiceTest {
         assertTrue(csv.startsWith("公司,岗位"));
         assertTrue(csv.contains(quote + "测试,公司" + quote + quote + "甲" + quote + quote + quote));
         assertTrue(csv.contains("第一行" + System.lineSeparator() + "第二行"));
+
+        // 公式注入：= 开头的字段需要前置单引号
+        JobApplication formulaApp = application("applied", LocalDate.of(2026, 12, 1), null);
+        formulaApp.setCompany("=SUM(A1)");
+        when(appMapper.selectAllForExport(USER_ID)).thenReturn(java.util.List.of(formulaApp));
+        String formulaCsv = service.exportCsv(USER_ID);
+        assertTrue(formulaCsv.contains("'" + quote + "=SUM(A1)" + quote));
         assertTrue(csv.endsWith(System.lineSeparator()));
     }
 
