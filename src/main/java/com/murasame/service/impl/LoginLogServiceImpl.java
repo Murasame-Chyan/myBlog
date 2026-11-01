@@ -36,7 +36,9 @@ public class LoginLogServiceImpl implements LoginLogService {
     private String getClientIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+            // 取最后一个（真实客户端）；生产需 nginx 覆盖 X-Forwarded-For
+            String[] parts = forwarded.split(",");
+            return parts[parts.length - 1].trim();
         }
         return request.getRemoteAddr();
     }

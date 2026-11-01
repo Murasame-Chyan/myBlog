@@ -104,6 +104,8 @@ public class SecurityConfiguration {
                             "/blogs/uploadCover",
                             "/user/comment/add",
                             "/user/avatar/upload",
+                            "/api/upload/**",
+                            "/tags",
                             "/user/settings/**",
                             "/user/profile/update",
                             "/sign-in",

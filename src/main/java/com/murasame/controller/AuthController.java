@@ -336,10 +336,10 @@ public class AuthController {
     public Map<String, Object> refresh(HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = extractRefreshTokenFromCookie(request);
         if (refreshToken == null) {
-            return ReturnUtil.error("缺少刷新令牌");
+            return ReturnUtil.unauthorized("缺少刷新令牌");
         }
         if (!jwtUtil.isValidToken(refreshToken) || !jwtUtil.isRefreshToken(refreshToken)) {
-            return ReturnUtil.error("无效的刷新令牌");
+            return ReturnUtil.unauthorized("无效的刷新令牌");
         }
         String jti = jwtUtil.getJti(refreshToken);
         if (jti != null && Boolean.TRUE.equals(stringRedisTemplate.hasKey("jwt:blacklist:" + jti))) {
@@ -348,22 +348,22 @@ public class AuthController {
             if (cached != null) {
                 return ReturnUtil.success("令牌已刷新");
             }
-            return ReturnUtil.error("令牌已被撤销，请重新登录");
+            return ReturnUtil.unauthorized("令牌已被撤销，请重新登录");
         }
         Long userId = jwtUtil.getUserIdFromToken(refreshToken);
-        if (userId == null) return ReturnUtil.error("无效的刷新令牌");
+        if (userId == null) return ReturnUtil.unauthorized("无效的刷新令牌");
 
         Users user = userService.getUserById(userId);
-        if (user == null) return ReturnUtil.error("用户不存在");
+        if (user == null) return ReturnUtil.unauthorized("用户不存在");
         if (user.getStatus() != null && user.getStatus() == 1) {
             cookieUtil.clearAccessToken(response);
             cookieUtil.clearRefreshToken(response);
-            return ReturnUtil.error("账号已被禁用");
+            return ReturnUtil.unauthorized("账号已被禁用");
         }
         if (tokenRevocationService.isRevoked(user.getId(), jwtUtil.getIssuedAt(refreshToken))) {
             cookieUtil.clearAccessToken(response);
             cookieUtil.clearRefreshToken(response);
-            return ReturnUtil.error("登录状态已失效，请重新登录");
+            return ReturnUtil.unauthorized("登录状态已失效，请重新登录");
         }
 
         // 旧 refresh token 加入黑名单
@@ -428,7 +428,10 @@ public class AuthController {
     private String getClientIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+            // 取最后一个：nginx 用 proxy_add_x_forwarded_for 追加时最后一个是真实客户端。
+            // 生产环境务必在 nginx 用 proxy_set_header X-Forwarded-For $remote_addr 覆盖，防止伪造。
+            String[] parts = forwarded.split(",");
+            return parts[parts.length - 1].trim();
         }
         return request.getRemoteAddr();
     }

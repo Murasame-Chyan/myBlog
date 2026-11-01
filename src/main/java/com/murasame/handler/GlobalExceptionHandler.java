@@ -3,8 +3,12 @@ package com.murasame.handler;
 import com.murasame.security.PermissionDeniedException;
 import com.murasame.util.ReturnUtil;
 import jakarta.validation.ConstraintViolationException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
@@ -42,6 +46,33 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BindException.class)
     public Map<String, Object> handleBindException(BindException ex) {
         return ReturnUtil.badRequest(firstFieldMessage(ex.getBindingResult().getFieldErrors()));
+    }
+
+    // 缺少必填参数 / 上传文件
+    @ResponseBody
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public Map<String, Object> handleMissingParameter(MissingServletRequestParameterException ex) {
+        return ReturnUtil.badRequest("缺少参数：" + ex.getParameterName());
+    }
+
+    @ResponseBody
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public Map<String, Object> handleMissingPart(MissingServletRequestPartException ex) {
+        return ReturnUtil.badRequest("缺少上传文件：" + ex.getRequestPartName());
+    }
+
+    // 参数类型不匹配（如 ?id=abc）
+    @ResponseBody
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public Map<String, Object> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        return ReturnUtil.badRequest("参数格式不正确：" + ex.getName());
+    }
+
+    // 请求体不是合法 JSON
+    @ResponseBody
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public Map<String, Object> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        return ReturnUtil.badRequest("请求体格式错误");
     }
 
     private static String firstFieldMessage(java.util.List<org.springframework.validation.FieldError> errors) {
