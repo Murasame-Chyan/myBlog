@@ -16,7 +16,6 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -105,13 +104,5 @@ public class IndexController {
 		if (dateStr == null || dateStr.isBlank()) return null;
 		LocalDate date = LocalDate.parse(dateStr, DateTimeFormatter.ofPattern("yyyy-MM-dd"));
 		return startOfDay ? date.atStartOfDay() : date.atTime(LocalTime.MAX);
-	}
-
-	// 调试端点，用于快速验证博客内容序列化是否正常
-	@ResponseBody
-	@GetMapping("/test")
-	public String test() {
-		Long id = 1L;
-		return blogService.getBlogById_toString(id);
 	}
 }

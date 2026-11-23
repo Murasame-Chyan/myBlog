@@ -244,9 +244,9 @@ public class BlogController {
 			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
 			return ReturnUtil.unauthorized();
 		}
-		// 后端二次校验，前端也做了预检
-		if (file.getSize() > 15 * 1024 * 1024) {
-			return ReturnUtil.error("封面图片大小不能超过 15MB");
+		// 后端二次校验，前端也做了预检（与正文/粘贴图片统一 5MB 上限）
+		if (file.getSize() > 5 * 1024 * 1024) {
+			return ReturnUtil.error("封面图片大小不能超过 5MB");
 		}
 		try {
 			String url = cosUploadService.uploadCoverImage(file);
@@ -295,6 +295,11 @@ public class BlogController {
 		com.murasame.entity.Users currentUser = authHelper.getCurrentUser(request);
 		if (currentUser == null) {
 			return ReturnUtil.unauthorized("请先登录");
+		}
+		// 先确认博客存在，避免对已删除/不存在的 id 点赞把脏数据写进点赞表
+		Blogs existing = blogService.getBlogById(id);
+		if (existing == null) {
+			return ReturnUtil.notFound("博客不存在");
 		}
 		if (likesService.isLiked(currentUser.getId(), id)) {
 			return ReturnUtil.error("已经点赞过了");

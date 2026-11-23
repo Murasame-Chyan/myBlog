@@ -124,7 +124,10 @@ public class SecurityConfiguration {
                             response.setContentType("application/json;charset=UTF-8");
                             response.getWriter().write("{\"code\":403,\"msg\":\"权限不足\"}");
                         }))
-                .headers(headers -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin))
+                .headers(headers -> headers
+                        .frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin)
+                        // 低风险 CSP：只限制外部页面嵌入、插件与 <base>，不加 script-src，避免破坏 CDN/内联脚本
+                        .contentSecurityPolicy(csp -> csp.policyDirectives("frame-ancestors 'self'; object-src 'none'; base-uri 'self'")))
                 .addFilterBefore(new JwtAuthenticationFilter(jwtUtil, redisTemplate, userService, cookieUtil, jwtProperties, permissionService, tokenRevocationService, redisFailureMode), UsernamePasswordAuthenticationFilter.class)
                 .build();
     }

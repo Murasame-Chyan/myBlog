@@ -40,11 +40,6 @@ public class BlogServiceImpl implements BlogService {
 	private static final Pattern TAG_NAME_PATTERN = Pattern.compile("^[\\p{L}\\p{N}_ .+#-]+$");
 
 	@Override
-	public String getBlogById_toString(Long id) {
-		return blogMapper.getBlogById(id).toString();
-	}
-
-	@Override
 	public Blogs getBlogById(Long id) {
 		return blogMapper.getBlogById(id);
 	}
@@ -52,31 +47,6 @@ public class BlogServiceImpl implements BlogService {
 	@Override
 	public Blogs getBlogFromBinById(Long id) {
 		return blogMapper.getBlogFromBinById(id);
-	}
-
-	@Override
-	public int publishBlog(Long authorId, String title, String content){ // 发布博文，成功返回博文id，否则返回0
-		Blogs blog = new Blogs();
-		blog.setU_id(authorId);
-		blog.setTitle(title);
-		blog.setContent(content);
-		return blogMapper.insertBlog(blog) == 1 ? blog.getId().intValue() : 0;
-	}
-
-	@Override
-	public int publishBlogWithTags(Long authorId, String title, String content, TagWrapper tags, String coverImage) {
-		Blogs blog = new Blogs();
-		blog.setU_id(authorId);
-		blog.setTitle(title);
-		blog.setContent(content);
-		blog.setT_id(tags);
-		// 封面图策略：显式上传的封面优先；其次从 Markdown 正文自动提取第一张图片
-		if (coverImage != null && !coverImage.isBlank()) {
-			blog.setCover_image(coverImage);
-		} else {
-			blog.setCover_image(BlogHtmlUtil.extractFirstImage(content));
-		}
-		return blogMapper.insertBlog(blog) == 1 ? blog.getId().intValue() : 0;
 	}
 
 	@Override
@@ -126,33 +96,6 @@ public class BlogServiceImpl implements BlogService {
 			return 1;
 		}
 		return 0;
-	}
-
-	@Override
-	public int updateBlog(Long id, String title, String content){
-		// 保持原封面不变
-		Blogs existing = blogMapper.getBlogById(id);
-		String existingCover = existing != null ? existing.getCover_image() : null;
-		return blogMapper.editBlog(id, title, content, existingCover);
-	}
-
-	@Override
-	public int updateBlogWithTags(Long id, String title, String content, TagWrapper tags, String coverImage) {
-		// 封面处理：null=保留原值，空串=清除封面，非空=设置新值
-		String effectiveCover;
-		if (coverImage == null) {
-			Blogs existing = blogMapper.getBlogById(id);
-			effectiveCover = existing != null ? existing.getCover_image() : null;
-		} else if (coverImage.isBlank()) {
-			effectiveCover = null;
-		} else {
-			effectiveCover = coverImage;
-		}
-		int result = blogMapper.editBlog(id, title, content, effectiveCover);
-		if (result > 0 && tags != null) {
-			blogMapper.updateBlogTags(id, tags);
-		}
-		return result;
 	}
 
 	@Override

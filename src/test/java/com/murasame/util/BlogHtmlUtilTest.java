@@ -171,6 +171,83 @@ class BlogHtmlUtilTest {
         assertNull(BlogHtmlUtil.extractFirstImage("![图](" + longUrl + ")"));
     }
 
+    // ---------- P2：\\(...\\) 与 \\[...\\] 数学定界符保护 ----------
+
+    @Test
+    void shouldKeepParenDelimitedMath() {
+        String html = BlogHtmlUtil.toHtml("行内 \\(x^2\\) 公式");
+
+        assertTrue(html.contains("\\(x^2\\)"), "\\(...\\) 公式原文应保留在输出文本中");
+        assertTrue(Jsoup.parseBodyFragment(html).text().contains("\\(x^2\\)"), "浏览器 textContent 应保留 \\(...\\) 原文");
+        assertFalse(html.contains("\uE003"), "数学占位符不应泄漏到输出 HTML");
+    }
+
+    @Test
+    void shouldKeepBracketDelimitedMath() {
+        String html = BlogHtmlUtil.toHtml("块级 \\[y\\] 公式");
+
+        assertTrue(html.contains("\\[y\\]"), "\\[...\\] 公式原文应保留在输出文本中");
+        assertTrue(Jsoup.parseBodyFragment(html).text().contains("\\[y\\]"), "浏览器 textContent 应保留 \\[...\\] 原文");
+        assertFalse(html.contains("\uE003"), "数学占位符不应泄漏到输出 HTML");
+    }
+
+    @Test
+    void shouldEscapeHtmlInsideTexDelimitedMath() {
+        String paren = BlogHtmlUtil.toHtml("\\(<script>alert(1)</script>\\)");
+        assertFalse(paren.contains("<script"), "\\(...\\) 内的标签必须被转义");
+        assertTrue(paren.contains("&lt;script&gt;"), "公式文本应作为转义后的纯文本输出");
+        assertTrue(Jsoup.parseBodyFragment(paren).select("script").isEmpty(), "解析后不应存在 script 元素");
+
+        String bracket = BlogHtmlUtil.toHtml("\\[<img src=x onerror=alert(1)>\\]");
+        assertFalse(bracket.contains("<img"), "\\[...\\] 内的标签必须被转义");
+        Document doc = Jsoup.parseBodyFragment(bracket);
+        assertTrue(doc.select("img").isEmpty(), "解析后不应存在 img 元素");
+        assertTrue(doc.select("[onerror]").isEmpty(), "不应产生 onerror 属性");
+    }
+
+    // ---------- P2：extractBrief 纯文本摘要 ----------
+
+    @Test
+    void shouldSkipHeadingInBrief() {
+        assertEquals("正文第一段内容", BlogHtmlUtil.extractBrief("# 一级标题\n\n正文第一段内容"));
+    }
+
+    @Test
+    void shouldSkipCodeInBrief() {
+        String markdown = "```java\nint a = 1;\n```\n\n代码后的正文";
+        assertEquals("代码后的正文", BlogHtmlUtil.extractBrief(markdown));
+    }
+
+    @Test
+    void shouldSkipImagesInBrief() {
+        assertEquals("图片后的正文", BlogHtmlUtil.extractBrief("![封面图](https://example.com/a.png) 图片后的正文"));
+    }
+
+    @Test
+    void shouldSkipMathInBrief() {
+        String brief = BlogHtmlUtil.extractBrief("行内公式 $x^2$ 与 \\(y\\) 后的正文");
+
+        assertFalse(brief.contains("x^2"), "公式内容不应进入摘要");
+        assertFalse(brief.contains("$"), "公式定界符不应进入摘要");
+        assertFalse(brief.contains("\uE003"), "数学占位符不应泄漏到摘要");
+        assertTrue(brief.contains("后的正文"), "公式之后的正文应保留");
+    }
+
+    @Test
+    void shouldTruncateLongBriefWithChineseEllipsis() {
+        String longText = "这是一段很长的正文内容，用来验证摘要截断逻辑是否正常工作，确保长度受限。";
+        String brief = BlogHtmlUtil.extractBrief(longText);
+
+        assertTrue(brief.endsWith("…"), "超长摘要应以中文省略号结尾");
+        assertFalse(brief.endsWith("..."), "不应再输出三个英文句点");
+        assertEquals(31, brief.length(), "30 个字符 + 1 个省略号");
+    }
+
+    @Test
+    void shouldNotAddEllipsisForShortBrief() {
+        assertEquals("短正文", BlogHtmlUtil.extractBrief("# 标题\n\n短正文"));
+    }
+
     private static int countOccurrences(String text, String target) {
         int count = 0;
         int idx = text.indexOf(target);

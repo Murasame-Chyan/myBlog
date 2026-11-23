@@ -3,8 +3,6 @@ package com.murasame.service;
 import com.murasame.domain.vo.BlogBriefVO;
 import java.time.LocalDateTime;
 
-import com.murasame.domain.dto.TagWrapper;
-
 import com.murasame.entity.Blogs;
 
 import org.springframework.stereotype.Service;
@@ -14,15 +12,9 @@ import java.util.List;
 
 @Service
 public interface BlogService {
-	String getBlogById_toString(Long id);                               // id取博客to_string for test
-
 	Blogs getBlogById(Long id);                                         // 按id拉取博客 return Blog
 
 	Blogs getBlogFromBinById(Long id);                                  // 按id从回收站取博客
-
-	int publishBlog(Long authorId, String title, String content);    // 撰写-发布文章 return BlogId or 0
-
-	int publishBlogWithTags(Long authorId, String title, String content, TagWrapper tags, String coverImage); // 撰写-发布文章带标签
 
 	int publishBlogWithTagInput(Long authorId, String title, String content, String tagIds, String newTagNames, String coverImage); // 发布文章：事务内解析/创建标签并校验封面
 
@@ -31,10 +23,6 @@ public interface BlogService {
 	int moveAllBlogsToBin();                                             // 一键移入垃圾箱
 
 	int recoverBlogFromBin(Long id);                                    // 恢复blogsBin.id的博文回到blogs
-
-	int updateBlog(Long id, String title, String content);              // 更新blog，自动更新update_at时间
-
-	int updateBlogWithTags(Long id, String title, String content, TagWrapper tags, String coverImage); // 更新blog带标签
 
 	int updateBlogWithTagInput(Long id, String title, String content, String tagIds, String newTagNames, String coverImage); // 更新文章：事务内解析/创建标签并校验封面
 

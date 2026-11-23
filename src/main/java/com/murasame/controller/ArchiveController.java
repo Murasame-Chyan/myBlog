@@ -47,8 +47,10 @@ public class ArchiveController {
 		}
 		Long uId = currentUser.getId();
 
-		List<BlogBriefVO> archiveBrief = archiveService.getArchivesByPage(page, pageSize, uId, keyword);
-		long totalArchives = archiveService.getTotalArchiveCount(uId, keyword);
+		// 关键词先 trim，空白视作未搜索，避免 "   " 变成全空格 LIKE 查询
+		String normalizedKeyword = (keyword == null || keyword.isBlank()) ? null : keyword.trim();
+		List<BlogBriefVO> archiveBrief = archiveService.getArchivesByPage(page, pageSize, uId, normalizedKeyword);
+		long totalArchives = archiveService.getTotalArchiveCount(uId, normalizedKeyword);
 		int totalPages = (int) Math.ceil((double) totalArchives / pageSize);
 		List<Tag> allTags = tagService.getAllTags();
 
@@ -59,7 +61,7 @@ public class ArchiveController {
 		model.addAttribute("totalPages", totalPages);
 		model.addAttribute("allTags", allTags);
 		// 搜索关键词回填到模板（无关键词时为空串）
-		model.addAttribute("keyword", keyword != null ? keyword : "");
+		model.addAttribute("keyword", normalizedKeyword != null ? normalizedKeyword : "");
 		return "archives";
 	}
 

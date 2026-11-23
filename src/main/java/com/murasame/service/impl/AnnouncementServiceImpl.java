@@ -3,6 +3,7 @@ package com.murasame.service.impl;
 import com.murasame.entity.SysAnnouncement;
 import com.murasame.mapper.AnnouncementMapper;
 import com.murasame.service.AnnouncementService;
+import com.murasame.service.SanitizeService;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -17,9 +18,11 @@ public class AnnouncementServiceImpl implements AnnouncementService {
     private static final int STATUS_WITHDRAWN = 2;
 
     private final AnnouncementMapper announcementMapper;
+    private final SanitizeService sanitizeService;
 
-    public AnnouncementServiceImpl(AnnouncementMapper announcementMapper) {
+    public AnnouncementServiceImpl(AnnouncementMapper announcementMapper, SanitizeService sanitizeService) {
         this.announcementMapper = announcementMapper;
+        this.sanitizeService = sanitizeService;
     }
 
     @Override
@@ -43,7 +46,8 @@ public class AnnouncementServiceImpl implements AnnouncementService {
     public SysAnnouncement create(String title, String content, Long publisherId) {
         SysAnnouncement announcement = new SysAnnouncement();
         announcement.setTitle(title);
-        announcement.setContent(content);
+        // 公告内容按 Markdown 存储，写入前清理 raw HTML 中的危险内容（script/iframe/on* 等）
+        announcement.setContent(sanitizeService.sanitizeStoredMarkdown(content));
         announcement.setStatus(STATUS_DRAFT);   // 新建默认草稿
         announcement.setPublisherId(publisherId);
         announcementMapper.insert(announcement);
@@ -55,7 +59,8 @@ public class AnnouncementServiceImpl implements AnnouncementService {
         SysAnnouncement announcement = new SysAnnouncement();
         announcement.setId(id);
         announcement.setTitle(title);
-        announcement.setContent(content);
+        // 编辑同样先清洗，避免历史草稿被改回时重新写入危险 HTML
+        announcement.setContent(sanitizeService.sanitizeStoredMarkdown(content));
         announcementMapper.update(announcement);
     }
 

@@ -77,8 +77,13 @@ public class AdminAnnouncementController {
         Users currentUser = authHelper.getCurrentUser(request);
         Long publisherId = currentUser != null ? currentUser.getId() : null;
 
-        var announcement = announcementService.create(title.trim(), content, publisherId);
-        return ReturnUtil.success("公告创建成功", announcement);
+        try {
+            var announcement = announcementService.create(title.trim(), content, publisherId);
+            return ReturnUtil.success("公告创建成功", announcement);
+        } catch (IllegalArgumentException e) {
+            // 公告内容清洗失败（危险 HTML）时返回业务错误，避免 500
+            return ReturnUtil.error(e.getMessage());
+        }
     }
 
     /** 编辑公告 */
@@ -95,8 +100,12 @@ public class AdminAnnouncementController {
         if (title == null || title.trim().isEmpty()) {
             return ReturnUtil.error("公告标题不能为空");
         }
-        announcementService.update(id, title.trim(), content);
-        return ReturnUtil.success("公告更新成功");
+        try {
+            announcementService.update(id, title.trim(), content);
+            return ReturnUtil.success("公告更新成功");
+        } catch (IllegalArgumentException e) {
+            return ReturnUtil.error(e.getMessage());
+        }
     }
 
     /** 发布公告 */
