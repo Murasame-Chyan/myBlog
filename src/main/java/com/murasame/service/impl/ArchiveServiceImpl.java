@@ -23,14 +23,14 @@ public class ArchiveServiceImpl implements ArchiveService {
 	}
 
 	@Override
-	public long getTotalArchiveCount(Long uId){
-		return archiveMapper.getTotalArchiveCount(uId);
+	public long getTotalArchiveCount(Long uId, String keyword){
+		return archiveMapper.getTotalArchiveCount(uId, keyword);
 	}
 
 	@Override
-	public List<BlogBriefVO> getArchivesByPage(int page, int pageSize, Long uId){
+	public List<BlogBriefVO> getArchivesByPage(int page, int pageSize, Long uId, String keyword){
 		int offset = (page - 1) * pageSize;
-		List<BlogBriefVO> list = archiveMapper.getArchivesByPage(uId, pageSize, offset);
+		List<BlogBriefVO> list = archiveMapper.getArchivesByPage(uId, keyword, pageSize, offset);
 		BlogHtmlUtil.processBriefs(list);
 		return list;
 	}

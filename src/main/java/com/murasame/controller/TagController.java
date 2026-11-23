@@ -45,10 +45,15 @@ public class TagController {
 
     @PostMapping
     public Map<String, Object> createTag(@RequestParam String name) {
-        if (name == null || name.trim().isEmpty() || name.trim().length() > 255) {
+        // 长度上限与 Service 层保持一致（1-64 个字符）
+        if (name == null || name.trim().isEmpty() || name.trim().length() > 64) {
             return ReturnUtil.error("标签名不合法");
         }
-        Tag tag = tagService.createOrGetTag(name.trim());
-        return ReturnUtil.success("标签已就绪", tag);
+        try {
+            Tag tag = tagService.createOrGetTag(name.trim());
+            return ReturnUtil.success("标签已就绪", tag);
+        } catch (IllegalArgumentException e) {
+            return ReturnUtil.error(e.getMessage());
+        }
     }
 }

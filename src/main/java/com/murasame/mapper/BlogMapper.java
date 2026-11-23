@@ -77,8 +77,9 @@ public interface BlogMapper {
 	@Delete("DELETE FROM blogs")
 	int removeAllBlogs();
 
-	@Insert("INSERT INTO blogs(u_id, title, content, cover_image, created_at, updated_at, t_id)" +
-	"VALUES (#{blog.u_id}, #{blog.title}, #{blog.content}, #{blog.cover_image}, #{blog.created_at}, NOW(), #{blog.t_id, typeHandler=com.murasame.handler.TagWrapperTypeHandler})")
+	// 恢复时显式写入原 id，保证评论/点赞/阅读量等按博客 id 关联的数据不丢失
+	@Insert("INSERT INTO blogs(id, u_id, title, content, cover_image, created_at, updated_at, t_id)" +
+	"VALUES (#{blog.id}, #{blog.u_id}, #{blog.title}, #{blog.content}, #{blog.cover_image}, #{blog.created_at}, NOW(), #{blog.t_id, typeHandler=com.murasame.handler.TagWrapperTypeHandler})")
 	@Options(useGeneratedKeys = true, keyProperty = "id")
 	int recoverBlogFromBin(@Param("blog") Blogs blog);
 

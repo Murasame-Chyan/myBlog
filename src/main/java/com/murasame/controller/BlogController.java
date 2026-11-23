@@ -1,7 +1,6 @@
 package com.murasame.controller;
 
 
-import com.murasame.domain.dto.TagWrapper;
 import com.murasame.domain.vo.BlogBriefVO;
 import com.murasame.domain.vo.CommentVO;
 import com.murasame.entity.Achievement;
@@ -59,9 +58,12 @@ public class BlogController {
 	@GetMapping("read/{id}")
 	public String readBlog(@PathVariable Long id,
 	                       @RequestParam(required = false) Long commentId,
-	                       Model model) {
+	                       Model model,
+	                       HttpServletResponse response) {
 		Blogs blog = blogService.getBlogById(id);
 		if (blog == null) {
+			// 文章不存在时返回 404 状态码，避免不存在的文章被当成正常页面
+			response.setStatus(HttpServletResponse.SC_NOT_FOUND);
 			String errorInf = "您访问的博客不存在！";
 			model.addAttribute("errorInf", errorInf);
 			return "error";
@@ -97,9 +99,13 @@ public class BlogController {
 		return "readBlog";
 	}
 
-	// From index 点击发布跳转编辑页
+	// From index 点击发布跳转编辑页（未登录用户跳回首页）
 	@GetMapping("/write")
-	public String writeBlog(Model model) {
+	public String writeBlog(Model model, HttpServletRequest request) {
+		com.murasame.entity.Users currentUser = authHelper.getCurrentUser(request);
+		if (currentUser == null) {
+			return "redirect:/";
+		}
 		List<Tag> allTags = tagService.getAllTags();
 		model.addAttribute("allTags", allTags);
 		return "writeBlog";
@@ -122,17 +128,16 @@ public class BlogController {
 			return ReturnUtil.unauthorized();
 		}
 		Long authorId = currentUser.getId();
-		List<Integer> tagList = resolveTagIds(tagIds, newTagNames);
-		if (tagList.size() > 10) {
-			return ReturnUtil.error("标签最多选择10个");
-		}
-		TagWrapper tagWrapper = new TagWrapper();
-		tagWrapper.setTagList(tagList);
-		int newId = blogService.publishBlogWithTags(authorId, title, content, tagWrapper, coverImage);
-		if (newId > 0) {
-			return ReturnUtil.custom(200, "发布成功", newId);
-		} else {
-			return ReturnUtil.error("发布失败");
+		try {
+			// 标签创建与封面校验统一在 Service 层事务内完成
+			int newId = blogService.publishBlogWithTagInput(authorId, title, content, tagIds, newTagNames, coverImage);
+			if (newId > 0) {
+				return ReturnUtil.custom(200, "发布成功", newId);
+			} else {
+				return ReturnUtil.error("发布失败");
+			}
+		} catch (IllegalArgumentException e) {
+			return ReturnUtil.error(e.getMessage());
 		}
 	}
 
@@ -177,17 +182,16 @@ public class BlogController {
 		if (!existing.getU_id().equals(currentUser.getId())) {
 			return ReturnUtil.unauthorized("无权修改此文章");
 		}
-		List<Integer> tagList = resolveTagIds(tagIds, newTagNames);
-		if (tagList.size() > 10) {
-			return ReturnUtil.error("标签最多选择10个");
-		}
-		TagWrapper tagWrapper = new TagWrapper();
-		tagWrapper.setTagList(tagList);
-		int result = blogService.updateBlogWithTags(id, title, content, tagWrapper, coverImage);
-		if (result > 0) {
-			return ReturnUtil.success("成功更新");
-		} else {
-			return ReturnUtil.error("更新失败");
+		try {
+			// 标签创建与封面校验统一在 Service 层事务内完成
+			int result = blogService.updateBlogWithTagInput(id, title, content, tagIds, newTagNames, coverImage);
+			if (result > 0) {
+				return ReturnUtil.success("成功更新");
+			} else {
+				return ReturnUtil.error("更新失败");
+			}
+		} catch (IllegalArgumentException e) {
+			return ReturnUtil.error(e.getMessage());
 		}
 	}
 
@@ -348,30 +352,5 @@ public class BlogController {
 		} else {
 			return ReturnUtil.error("更新失败");
 		}
-	}
-
-	// 将已有标签ID和新标签名合并为标签ID列表，不存在的标签自动创建
-	private List<Integer> resolveTagIds(String tagIds, String newTagNames) {
-		List<Integer> tagList = new ArrayList<>();
-		if (tagIds != null && !tagIds.isEmpty()) {
-			for (String s : tagIds.split(",")) {
-				String trimmed = s.trim();
-				if (!trimmed.isEmpty()) {
-					tagList.add(Integer.parseInt(trimmed));
-				}
-			}
-		}
-		if (newTagNames != null && !newTagNames.isEmpty()) {
-			for (String name : newTagNames.split(",")) {
-				String trimmed = name.trim();
-				if (!trimmed.isEmpty() && trimmed.length() <= 255) {
-					Tag tag = tagService.createOrGetTag(trimmed);
-					if (!tagList.contains(tag.getId())) {
-						tagList.add(tag.getId());
-					}
-				}
-			}
-		}
-		return tagList;
 	}
 }

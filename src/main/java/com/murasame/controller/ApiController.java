@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -114,15 +115,16 @@ public class ApiController {
             liked = likesService.isLiked(currentUser.getId(), id);
         }
 
-        return ReturnUtil.success(Map.of(
-                "blog", blog,
-                "rawContent", rawContent,
-                "comments", comments,
-                "commentCount", commentCount,
-                "authorName", authorName,
-                "authorAvatar", authorAvatar,
-                "liked", liked
-        ));
+        // 作者可能没有头像，authorAvatar 会是 null，Map.of 不允许 null 值，改用 LinkedHashMap
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("blog", blog);
+        detail.put("rawContent", rawContent);
+        detail.put("comments", comments);
+        detail.put("commentCount", commentCount);
+        detail.put("authorName", authorName);
+        detail.put("authorAvatar", authorAvatar);
+        detail.put("liked", liked);
+        return ReturnUtil.success(detail);
     }
 
     // ===== 用户主页数据 =====
@@ -183,12 +185,13 @@ public class ApiController {
         String authorName = authorUser != null ? authorUser.getNickname() : "未知用户";
         String authorAvatar = authorUser != null ? authorUser.getAvatar() : null;
 
-        return ReturnUtil.success(Map.of(
-                "archive", bin,
-                "rawContent", rawContent,
-                "authorName", authorName,
-                "authorAvatar", authorAvatar
-        ));
+        // 作者可能没有头像，authorAvatar 会是 null，Map.of 不允许 null 值，改用 LinkedHashMap
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("archive", bin);
+        detail.put("rawContent", rawContent);
+        detail.put("authorName", authorName);
+        detail.put("authorAvatar", authorAvatar);
+        return ReturnUtil.success(detail);
     }
 
     private LocalDateTime parseDate(String dateStr, boolean startOfDay) {

@@ -39,7 +39,12 @@ public class AdminTagController {
             return ReturnUtil.error("标签名不能为空");
         }
         // createOrGetTag 内部已做去重：存在则返回已有标签，不存在才插入
-        return ReturnUtil.success("标签创建成功", tagService.createOrGetTag(tagName));
+        // 标签名校验失败会抛 IllegalArgumentException，统一转成业务错误，避免 500
+        try {
+            return ReturnUtil.success("标签创建成功", tagService.createOrGetTag(tagName));
+        } catch (IllegalArgumentException e) {
+            return ReturnUtil.error(e.getMessage());
+        }
     }
 
     /** 管理员删除标签（简单版：直接删，不校验博客引用） */

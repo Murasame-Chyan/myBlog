@@ -24,6 +24,8 @@ public interface BlogService {
 
 	int publishBlogWithTags(Long authorId, String title, String content, TagWrapper tags, String coverImage); // 撰写-发布文章带标签
 
+	int publishBlogWithTagInput(Long authorId, String title, String content, String tagIds, String newTagNames, String coverImage); // 发布文章：事务内解析/创建标签并校验封面
+
 	int dropBlogToBin(Long id);                                         // 删除blogs.id的博文移入回收箱
 
 	int moveAllBlogsToBin();                                             // 一键移入垃圾箱
@@ -33,6 +35,8 @@ public interface BlogService {
 	int updateBlog(Long id, String title, String content);              // 更新blog，自动更新update_at时间
 
 	int updateBlogWithTags(Long id, String title, String content, TagWrapper tags, String coverImage); // 更新blog带标签
+
+	int updateBlogWithTagInput(Long id, String title, String content, String tagIds, String newTagNames, String coverImage); // 更新文章：事务内解析/创建标签并校验封面
 
 	List<Blogs> getBlogsByTagId(Integer tagId);                          // 根据标签ID查询博客
 
