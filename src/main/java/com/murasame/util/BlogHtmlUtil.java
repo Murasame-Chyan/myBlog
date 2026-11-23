@@ -9,7 +9,10 @@ import org.commonmark.node.Node;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.jsoup.safety.Safelist;
+import org.jsoup.select.Elements;
 
 import com.murasame.domain.vo.BlogBriefVO;
 
@@ -42,7 +45,7 @@ public class BlogHtmlUtil {
 
 	// 扩展的 Safelist，允许更多标签（流程图、时序图、数学公式的容器元素）
 	private static final Safelist SAFE = Safelist.relaxed()
-			.addTags("input", "del", "ins", "mark", "kbd", "sub", "sup")
+			.addTags("input", "del", "ins", "mark", "kbd", "sub", "sup", "hr")
 			.addAttributes("input", "type", "checked", "disabled")
 			.addAttributes("table", "class")
 			.addAttributes("td", "align", "colspan", "rowspan")
@@ -51,9 +54,11 @@ public class BlogHtmlUtil {
 			.addAttributes("code", "class")
 			.addAttributes("pre", "class")
 			.addAttributes("div", "class")
-			.addAttributes("span", "class");
+			.addAttributes("span", "class")
+			// 保留相对链接与锚点（如 /blogs/read/1、#anchor），javascript:/data: 仍会被协议校验剥离
+			.preserveRelativeLinks(true);
 
-	// markdown to clean html（保护数学块 → CommonMark → Jsoup 清洗 → 还原数学块）
+	// markdown to clean html（保护数学块 → CommonMark → Jsoup 清洗 → 转义还原数学块 → 表格包裹）
 	public static String toHtml(String markdown){
 		if (markdown == null || markdown.isEmpty()) {
 			return "";
@@ -63,7 +68,8 @@ public class BlogHtmlUtil {
 		Node document = PARSER.parse(protectedMd);
 		String html = RENDERER.render(document);
 		String cleaned = Jsoup.clean(html, SAFE);
-		return restoreMathBlocks(cleaned, mathBlocks);
+		String restored = restoreMathBlocks(cleaned, mathBlocks);
+		return wrapTables(restored);
 	}
 
 	// 提取博客摘要（先转换为HTML，再去除标签，截取前30个字符）
@@ -89,9 +95,16 @@ public class BlogHtmlUtil {
 		return text;
 	}
 
-	// Markdown 图片语法正则：![alt](url)
+	// Markdown 图片语法正则：![alt](url)，URL 后可跟 'title' / "title"
 	private static final Pattern MARKDOWN_IMG_PATTERN =
-			Pattern.compile("!\\[.*?\\]\\((.*?)\\)");
+			Pattern.compile("!\\[[^\\]]*\\]\\(\\s*([^\\s)]+)(?:\\s+[\"'][^\"']*[\"'])?\\s*\\)");
+
+	// Markdown fenced code block 正则：```...```（提取封面时跳过代码块中的示例图片）
+	private static final Pattern CODE_FENCE_PATTERN =
+			Pattern.compile("```[\\s\\S]*?```");
+
+	// 封面图 URL 最大长度限制，超长视为非法
+	private static final int MAX_COVER_URL_LENGTH = 512;
 
 	// 数学块保护：先匹配 $$...$$（块级），再匹配 $...$（行内）
 	private static final Pattern MATH_DISPLAY = Pattern.compile("\\$\\$(.+?)\\$\\$", Pattern.DOTALL);
@@ -107,8 +120,22 @@ public class BlogHtmlUtil {
 		if (markdown == null || markdown.isEmpty()) {
 			return null;
 		}
-		Matcher m = MARKDOWN_IMG_PATTERN.matcher(markdown);
-		return m.find() ? m.group(1) : null;
+		// 先移除 fenced code block，避免把代码示例里的图片语法当成封面
+		String content = CODE_FENCE_PATTERN.matcher(markdown).replaceAll("");
+		Matcher m = MARKDOWN_IMG_PATTERN.matcher(content);
+		if (!m.find()) {
+			return null;
+		}
+		// group(1) 已去掉 URL 后面可选的 title 部分
+		String url = m.group(1).trim();
+		// 封面只接受 http(s) 绝对地址，相对路径/base64 等直接返回 null
+		if (!url.startsWith("http://") && !url.startsWith("https://")) {
+			return null;
+		}
+		if (url.length() > MAX_COVER_URL_LENGTH) {
+			return null;
+		}
+		return url;
 	}
 
 	// 将数学块（$$...$$ 和 $...$）替换为占位符，避免 CommonMark 将其中的 _ * \ 等字符误解析
@@ -145,15 +172,68 @@ public class BlogHtmlUtil {
 	}
 
 	// 将占位符还原为原始数学文本，用于 KaTeX 客户端渲染
+	// 注意：还原发生在 Jsoup 清洗之后，公式文本里可能含用户可控的 <script>/<img onerror> 等标签，
+	// 若直接拼回 HTML 会绕过清洗造成 XSS（SEC-01），因此回填前必须先做 HTML 转义。
+	// 转义后浏览器 textContent 仍是原始 $...$ 文本，KaTeX 客户端渲染不受影响。
 	private static String restoreMathBlocks(String html, Map<String, String> mathBlocks) {
 		if (html == null || mathBlocks.isEmpty()) {
 			return html;
 		}
 		String result = html;
 		for (Map.Entry<String, String> entry : mathBlocks.entrySet()) {
-			result = result.replace(entry.getKey(), entry.getValue());
+			result = result.replace(entry.getKey(), escapeHtml(entry.getValue()));
 		}
 		return result;
+	}
+
+	// HTML 文本转义：& < > 双引号 单引号全部转义（& 最先处理，避免已转义内容被二次转义）
+	private static String escapeHtml(String text) {
+		if (text == null || text.isEmpty()) {
+			return text;
+		}
+		StringBuilder sb = new StringBuilder(text.length() + 16);
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			switch (c) {
+				case '&':
+					sb.append("&amp;");
+					break;
+				case '<':
+					sb.append("&lt;");
+					break;
+				case '>':
+					sb.append("&gt;");
+					break;
+				case '"':
+					sb.append("&quot;");
+					break;
+				case '\'':
+					sb.append("&#39;");
+					break;
+				default:
+					sb.append(c);
+			}
+		}
+		return sb.toString();
+	}
+
+	// 表格外层包裹 table-wrapper，供前端横向滚动（UI-03）；已包裹过的跳过，避免重复嵌套
+	private static String wrapTables(String html) {
+		if (html == null || html.isEmpty() || !html.contains("<table")) {
+			return html;
+		}
+		Document doc = Jsoup.parseBodyFragment(html);
+		// 关闭 prettyPrint，保持输出紧凑，避免给正文插入多余换行
+		doc.outputSettings().prettyPrint(false);
+		Elements tables = doc.body().select("table");
+		for (Element table : tables) {
+			Element parent = table.parent();
+			if (parent != null && parent.hasClass("table-wrapper")) {
+				continue;
+			}
+			table.wrap("<div class='table-wrapper'></div>");
+		}
+		return doc.body().html();
 	}
 
 	// 批量将 BlogBriefVO 中的 brief 从 Markdown 片段转为纯文本
