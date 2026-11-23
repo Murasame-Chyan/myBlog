@@ -1,0 +1,1151 @@
+/* ============================================================
+   写博客页（writeBlog.html）主题化样式
+   依赖 theme.css 变量：深色玻璃卡片 / 亮色暖米黄护眼底
+   加载顺序：common.css → editormd.min.css → theme.css → writeBlog.css
+   ============================================================ */
+
+/* ---------- 页面容器与编辑器卡片 ---------- */
+.wb-shell {
+    position: relative;
+    width: 100%;
+    max-width: 900px;
+    margin: 2.25rem auto 3rem;
+    padding: 0 1.25rem;
+}
+
+/* 卡片后方的天蓝氛围光，让玻璃质感更明显（限制在容器内，避免移动端横向溢出） */
+.wb-shell::before {
+    content: '';
+    position: absolute;
+    top: -60px;
+    left: 0;
+    width: 100%;
+    height: 340px;
+    background: radial-gradient(ellipse at 50% 0%, var(--accent-10) 0%, transparent 62%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.wb-card {
+    position: relative;
+    z-index: 1;
+    padding: 2rem 2.25rem 1.35rem;
+    border: 1px solid var(--glass-12);
+    border-radius: 22px;
+    /* 深色玻璃：在主题玻璃层上叠一层薄暗底，避免文字被背景照片干扰 */
+    background: linear-gradient(160deg, rgba(22, 28, 42, 0.74) 0%, rgba(12, 17, 27, 0.82) 100%);
+    backdrop-filter: blur(22px) saturate(125%);
+    -webkit-backdrop-filter: blur(22px) saturate(125%);
+    box-shadow:
+        0 24px 64px var(--black-40),
+        0 2px 10px var(--black-20),
+        inset 0 1px 0 var(--glass-08);
+    transition: var(--theme-transition);
+    animation: wbCardIn 0.45s ease both;
+}
+
+/* 亮色：暖米黄护眼底（比纯白柔和），阴影更轻柔 */
+[data-theme="light"] .wb-card {
+    background: linear-gradient(160deg, rgba(252, 248, 240, 0.92) 0%, rgba(245, 238, 224, 0.88) 100%);
+    border-color: var(--content-card-border, rgba(120, 96, 60, 0.14));
+    box-shadow:
+        0 18px 48px rgba(120, 96, 60, 0.14),
+        0 2px 8px rgba(120, 96, 60, 0.06),
+        inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+@keyframes wbCardIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+/* 视觉隐藏但保留可访问性 */
+.wb-sr-only {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ---------- 标题：大号无边框输入 ---------- */
+.wb-title-row {
+    margin-bottom: 0.35rem;
+}
+
+.wb-title {
+    display: block;
+    width: 100%;
+    padding: 0.1rem 0 0.55rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: clamp(1.8rem, 3.4vw, 2.4rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    text-shadow: var(--text-shadow);
+    box-shadow: none;
+    transition: border-color 0.25s ease;
+}
+
+.wb-title::placeholder {
+    color: var(--text-disabled);
+    opacity: 0.85;
+    font-weight: 600;
+}
+
+.wb-title:focus {
+    border-bottom-color: var(--accent-40);
+    outline: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--text-primary);
+}
+
+.wb-title-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 0.55rem 0 1rem;
+    font-size: 0.78rem;
+    color: var(--meta-color);
+    letter-spacing: 0.01em;
+}
+
+.wb-title-hint i {
+    margin-right: 0.25rem;
+    color: var(--meta-icon);
+}
+
+.wb-draft-status {
+    display: inline-flex;
+    align-items: center;
+    color: var(--meta-color);
+    transition: color 0.2s ease;
+}
+
+.wb-draft-status.is-dirty {
+    color: var(--accent);
+}
+
+/* ---------- 正文编辑区 ---------- */
+.wb-editor-block {
+    position: relative;
+    margin: 0.2rem 0 0.2rem;
+}
+
+#editormd {
+    position: relative;
+    min-height: 420px;
+}
+
+/* editor.md 实例：透明底、去粗边框/阴影，融入卡片 */
+#editormd.editormd {
+    width: 100% !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    overflow: hidden;
+    font-family: inherit;
+}
+
+#editormd.editormd .editormd-container {
+    background: transparent !important;
+}
+
+/* 隐藏 editormd 自带的白底 loading 遮罩，用我们自己的骨架 */
+#editormd.editormd .editormd-container-mask {
+    background-color: transparent !important;
+    background-image: none !important;
+}
+
+/* 顶部细工具栏 */
+#editormd.editormd .editormd-toolbar {
+    height: 40px;
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    background: transparent !important;
+    border-bottom: 1px solid var(--glass-10) !important;
+    box-sizing: border-box;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+#editormd.editormd .editormd-toolbar-container {
+    padding: 0 2px !important;
+    min-height: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+#editormd.editormd .editormd-toolbar-container::-webkit-scrollbar {
+    display: none;
+}
+
+#editormd.editormd .editormd-menu {
+    white-space: nowrap;
+    margin: 0;
+}
+
+#editormd.editormd .editormd-menu > li {
+    padding: 0;
+    vertical-align: middle;
+}
+
+#editormd.editormd .editormd-menu > li > a {
+    min-width: 24px;
+    min-height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--meta-color) !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    border-radius: 7px;
+    transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+
+#editormd.editormd .editormd-menu > li > a > .fa {
+    padding: 6px 4px;
+    font-size: 15px;
+}
+
+#editormd.editormd .editormd-menu > li > a:hover,
+#editormd.editormd .editormd-menu > li > a.active {
+    color: var(--accent) !important;
+    background: var(--accent-15) !important;
+    border-color: var(--accent-30) !important;
+}
+
+#editormd.editormd .editormd-menu > li.divider {
+    height: 18px;
+    margin: 0 4px;
+    border-right: 1px solid var(--glass-12);
+}
+
+/* 工具栏跟随滚动变 fixed 时补一层实底，避免和正文文字互相穿透 */
+#editormd.editormd .editormd-toolbar[style*="position: fixed"] {
+    background: var(--dropdown-bg) !important;
+    border: 1px solid var(--glass-15) !important;
+    border-radius: 12px;
+    box-shadow: 0 8px 26px var(--black-40);
+    padding: 0.3rem 0.5rem;
+    z-index: 9999;
+}
+
+/* CodeMirror 编辑区 */
+#editormd.editormd .CodeMirror {
+    margin-top: 41px !important;
+    height: calc(100% - 41px) !important;
+    background: transparent !important;
+    border-right: 0 !important;
+    color: var(--text-primary) !important;
+    font-family: inherit;
+    font-size: 1rem !important;
+    line-height: 1.9 !important;
+}
+
+#editormd.editormd .CodeMirror-scroll {
+    min-height: 360px;
+}
+
+#editormd.editormd .CodeMirror pre {
+    font-size: inherit !important;
+    line-height: inherit;
+    padding: 0 4px;
+}
+
+/* CodeMirror 的隐藏输入 textarea 默认白底，透明主题下必须一起去掉 */
+#editormd.editormd .CodeMirror textarea {
+    background: transparent !important;
+    border: 0 !important;
+    color: transparent !important;
+    box-shadow: none !important;
+}
+
+#editormd.editormd .CodeMirror-gutters {
+    background: transparent !important;
+    border-right: 0 !important;
+}
+
+#editormd.editormd .CodeMirror-linenumber {
+    color: var(--glass-20);
+}
+
+#editormd.editormd .CodeMirror-cursor {
+    border-left: 2px solid var(--accent) !important;
+}
+
+#editormd.editormd .CodeMirror-selected,
+#editormd.editormd .CodeMirror-focused .CodeMirror-selected {
+    background: var(--accent-15) !important;
+}
+
+#editormd.editormd .CodeMirror-placeholder {
+    color: var(--text-disabled) !important;
+    opacity: 0.85;
+}
+
+#editormd.editormd .cm-matchhighlight {
+    background-color: var(--accent-20);
+}
+
+/* CodeMirror 当前行背景（默认是亮蓝色，深色主题下会变成刺眼白条） */
+#editormd.editormd .CodeMirror-activeline-background {
+    background: var(--accent-06) !important;
+}
+
+#editormd.editormd .CodeMirror-activeline-gutter {
+    background: transparent !important;
+}
+
+/* 预览模式 */
+#editormd.editormd .editormd-preview {
+    background: transparent !important;
+    border-left: 1px solid var(--glass-10);
+    top: 41px !important;
+    height: calc(100% - 41px) !important;
+}
+
+#editormd.editormd .editormd-preview-close-btn {
+    color: var(--glass-45) !important;
+}
+
+#editormd.editormd .editormd-preview-close-btn:hover {
+    color: var(--accent) !important;
+}
+
+/* ---------- 编辑器加载骨架 ---------- */
+.wb-editor-loading {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 4.2rem 0.35rem 0;
+    pointer-events: none;
+}
+
+.wb-skeleton {
+    height: 13px;
+    border-radius: 7px;
+    background: linear-gradient(90deg, var(--glass-04) 25%, var(--glass-12) 37%, var(--glass-04) 63%);
+    background-size: 400% 100%;
+    animation: wbSkeleton 1.5s ease infinite;
+}
+
+.wb-skeleton-line { width: 92%; }
+.wb-skeleton-line.short { width: 72%; }
+.wb-skeleton-line.tiny { width: 46%; }
+
+.wb-editor-loading-text {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+    color: var(--glass-45);
+    font-size: 0.85rem;
+    letter-spacing: 0.02em;
+}
+
+.wb-spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--accent-25);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: wbSpin 0.8s linear infinite;
+}
+
+@keyframes wbSpin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes wbSkeleton {
+    0%   { background-position: 100% 50%; }
+    100% { background-position: 0 50%; }
+}
+
+/* ---------- 编辑器加载失败：纯文本兜底 ---------- */
+.wb-fallback-textarea {
+    display: block;
+    width: 100% !important;
+    min-height: 420px;
+    padding: 1rem 1.1rem;
+    border: 1px dashed var(--accent-30);
+    border-radius: 14px;
+    outline: 0;
+    background: var(--glass-03);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.9;
+    resize: vertical;
+    box-shadow: none;
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.wb-fallback-textarea:focus {
+    border-color: var(--accent-50);
+    background: var(--glass-05);
+    outline: 0;
+}
+
+.wb-fallback-textarea::placeholder {
+    color: var(--glass-25);
+}
+
+.wb-editor-fallback-note {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.65rem 0 0;
+    color: var(--error);
+    font-size: 0.8rem;
+}
+
+.wb-editor-fallback-note[hidden] {
+    display: none;
+}
+
+/* ---------- 更多设置：封面 + 标签 ---------- */
+.wb-more {
+    margin-top: 1.1rem;
+    border-top: 1px solid var(--glass-08);
+}
+
+.wb-more-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.85rem 0.15rem;
+    list-style: none;
+    cursor: pointer;
+    color: var(--meta-color);
+    font-size: 0.88rem;
+    user-select: none;
+    transition: color 0.2s ease;
+}
+
+.wb-more-summary::-webkit-details-marker {
+    display: none;
+}
+
+.wb-more-summary:hover {
+    color: var(--text-primary);
+}
+
+.wb-more-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.wb-more-title i {
+    color: var(--accent);
+    font-size: 0.95rem;
+}
+
+.wb-more-desc {
+    color: var(--text-disabled);
+    opacity: 0.8;
+    font-size: 0.76rem;
+}
+
+.wb-more-chevron {
+    margin-left: auto;
+    color: var(--text-disabled);
+    font-size: 0.8rem;
+    transition: transform 0.25s ease;
+}
+
+.wb-more[open] .wb-more-chevron {
+    transform: rotate(180deg);
+}
+
+.wb-more-body {
+    display: grid;
+    gap: 1.15rem;
+    padding: 0.2rem 0 1.2rem;
+}
+
+.wb-field-label {
+    margin-bottom: 0.5rem;
+    color: var(--meta-color);
+    font-size: 0.8rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+}
+
+.wb-field-label span {
+    margin-left: 0.35rem;
+    color: var(--text-disabled);
+    opacity: 0.8;
+    font-size: 0.72rem;
+    font-weight: 400;
+}
+
+/* 封面区域：卡片内更轻的虚线框 */
+.wb-more .cover-upload-area {
+    min-height: 116px;
+    border: 1px dashed var(--glass-20);
+    border-radius: 14px;
+    background: var(--glass-03);
+}
+
+.wb-more .cover-upload-area:hover {
+    border-color: var(--accent-40);
+    background: var(--accent-05);
+}
+
+.wb-more .cover-upload-placeholder {
+    color: var(--glass-40);
+}
+
+.wb-more .cover-upload-placeholder i {
+    color: var(--accent-50);
+}
+
+.wb-more .cover-preview,
+.wb-more .cover-preview-img {
+    border-radius: 12px;
+}
+
+/* 标签区域：与卡片同一语言的玻璃块 */
+.wb-more .tag-block {
+    background: var(--glass-03);
+    border: 1px solid var(--glass-10);
+    border-radius: 14px;
+    padding: 0.85rem;
+}
+
+.wb-more .tag-block-toolbar input {
+    background: var(--glass-05);
+    border-color: var(--accent-20);
+    color: var(--text-primary);
+}
+
+.wb-more .tag-block-toolbar input:focus {
+    border-color: var(--accent-50);
+    background: var(--glass-08);
+}
+
+.wb-more .tag-block-toolbar input::placeholder {
+    color: var(--glass-30);
+}
+
+.wb-more .tag-selected {
+    margin-top: 0.75rem;
+}
+
+/* ---------- 底部动作条 ---------- */
+.wb-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7rem;
+    margin-top: 1.1rem;
+    padding-top: 1.15rem;
+    border-top: 1px solid var(--glass-08);
+}
+
+.wb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.62rem 1.45rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.wb-btn:focus-visible {
+    outline: 2px solid var(--accent-60);
+    outline-offset: 2px;
+}
+
+.wb-btn-primary {
+    color: #0b1524;
+    background: var(--accent-gradient);
+    box-shadow: 0 8px 22px var(--accent-25);
+    text-shadow: none;
+}
+
+.wb-btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 11px 26px var(--accent-35);
+}
+
+.wb-btn-primary:active {
+    transform: translateY(0);
+}
+
+.wb-btn-primary:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: 0 4px 12px var(--accent-15);
+}
+
+[data-theme="light"] .wb-btn-primary {
+    color: #fbf7ef;
+    box-shadow: 0 8px 20px var(--accent-30);
+}
+
+.wb-btn-ghost {
+    color: var(--meta-color);
+    background: var(--glass-04);
+    border-color: var(--glass-15);
+}
+
+.wb-btn-ghost:hover {
+    color: var(--text-primary);
+    background: var(--accent-08);
+    border-color: var(--accent-30);
+}
+
+.wb-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+    color: var(--meta-color);
+    font-size: 0.85rem;
+    text-decoration: none;
+    transition: color 0.2s ease;
+}
+
+.wb-back-link:hover {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+/* ============================================================
+   预览区排版：对齐阅读页 .blog-content（p / 标题 / code / 表格 / 引用）
+   ============================================================ */
+#editormd.editormd .editormd-preview-container {
+    max-width: 800px;
+    padding: 8px 6px 48px !important;
+    background: transparent !important;
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1.75;
+    overflow-wrap: break-word;
+}
+
+#editormd.editormd .editormd-preview-container p {
+    margin: 1em 0;
+}
+
+#editormd.editormd .editormd-preview-container h1,
+#editormd.editormd .editormd-preview-container h2,
+#editormd.editormd .editormd-preview-container h3,
+#editormd.editormd .editormd-preview-container h4,
+#editormd.editormd .editormd-preview-container h5,
+#editormd.editormd .editormd-preview-container h6 {
+    position: static;
+    padding-bottom: 0;
+    border-bottom: 0;
+    color: var(--text-primary);
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+#editormd.editormd .editormd-preview-container h1 {
+    font-size: 1.6rem;
+    margin: 1.4em 0 0.6em;
+}
+
+#editormd.editormd .editormd-preview-container h2 {
+    font-size: 1.35rem;
+    margin: 1.4em 0 0.5em;
+}
+
+#editormd.editormd .editormd-preview-container h3 {
+    font-size: 1.15rem;
+    margin: 1.2em 0 0.45em;
+}
+
+#editormd.editormd .editormd-preview-container h4 {
+    font-size: 1rem;
+    margin: 1.1em 0 0.4em;
+}
+
+#editormd.editormd .editormd-preview-container h5 {
+    font-size: 0.95rem;
+    margin: 1em 0 0.35em;
+}
+
+#editormd.editormd .editormd-preview-container h6 {
+    font-size: 0.9rem;
+    margin: 1em 0 0.35em;
+    color: var(--glass-80);
+}
+
+#editormd.editormd .editormd-preview-container > :first-child {
+    margin-top: 0;
+}
+
+#editormd.editormd .editormd-preview-container > :last-child {
+    margin-bottom: 0;
+}
+
+#editormd.editormd .editormd-preview-container img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 1em auto;
+    border: 1px solid var(--glass-30);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px var(--black-30);
+}
+
+/* 代码块 */
+#editormd.editormd .editormd-preview-container pre {
+    margin: 1em 0;
+    padding: 1em;
+    border: 1px solid var(--glass-20);
+    border-radius: 5px;
+    background: var(--skeleton-base);
+    font-size: 0.875em;
+    line-height: 1.6;
+    overflow-x: auto;
+}
+
+#editormd.editormd .editormd-preview-container code {
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--skeleton-shine);
+    color: var(--accent);
+    font-family: 'Courier New', monospace;
+    font-size: 0.875em;
+}
+
+#editormd.editormd .editormd-preview-container pre code {
+    padding: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: inherit;
+}
+
+/* 代码块行号（prettyprint 的 ol.linenums）：默认奇偶行灰底，透明主题下会变成白条 */
+#editormd.editormd .editormd-preview-container ol.linenums {
+    color: var(--text-disabled);
+    padding-left: 2.5em;
+}
+
+#editormd.editormd .editormd-preview-container ol.linenums li {
+    background: transparent !important;
+    list-style-type: decimal;
+}
+
+#editormd.editormd .editormd-preview-container ol.linenums li code {
+    border: 0;
+    background: transparent;
+    padding: 0;
+}
+
+/* 表格 */
+#editormd.editormd .editormd-preview-container table {
+    display: table;
+    width: 100%;
+    margin: 1em 0;
+    border-collapse: collapse;
+    background: var(--glass-05);
+}
+
+#editormd.editormd .editormd-preview-container th,
+#editormd.editormd .editormd-preview-container td {
+    padding: 0.5em 1em;
+    border: 1px solid var(--glass-20);
+}
+
+#editormd.editormd .editormd-preview-container th {
+    background: var(--accent-20);
+    font-weight: 700;
+}
+
+#editormd.editormd .editormd-preview-container tr {
+    background: transparent !important;
+    border-top: 0 !important;
+}
+
+/* 引用 */
+#editormd.editormd .editormd-preview-container blockquote {
+    position: relative;
+    margin: 1.2em 0;
+    padding: 1em 1.25em 1em 2.6em;
+    border-left: 4px solid var(--accent-50);
+    border-radius: 0 8px 8px 0;
+    background: var(--glass-04);
+    color: var(--glass-80);
+    font-size: inherit;
+    font-style: italic;
+}
+
+#editormd.editormd .editormd-preview-container blockquote::before {
+    content: '“';
+    position: absolute;
+    top: -0.05em;
+    left: 0.15em;
+    color: var(--accent-30);
+    font-family: Georgia, serif;
+    font-size: 2.4em;
+    line-height: 1;
+    pointer-events: none;
+}
+
+#editormd.editormd .editormd-preview-container blockquote p {
+    margin: 0.5em 0;
+}
+
+#editormd.editormd .editormd-preview-container blockquote p:first-child {
+    margin-top: 0;
+}
+
+#editormd.editormd .editormd-preview-container blockquote p:last-child {
+    margin-bottom: 0;
+}
+
+/* 链接 / 列表 / 分隔线 / 删除线 / 任务列表 */
+#editormd.editormd .editormd-preview-container a {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid var(--accent-30);
+    background: transparent;
+    transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+#editormd.editormd .editormd-preview-container a:hover {
+    color: var(--accent-dark);
+    border-bottom-color: var(--accent);
+    text-decoration: none;
+}
+
+#editormd.editormd .editormd-preview-container ul,
+#editormd.editormd .editormd-preview-container ol {
+    padding-left: 2em;
+    margin: 0.5em 0;
+}
+
+#editormd.editormd .editormd-preview-container li {
+    line-height: 1.7;
+    margin: 0.25em 0;
+}
+
+#editormd.editormd .editormd-preview-container hr {
+    height: auto;
+    margin: 1.5em 0;
+    border: 0;
+    border-top: 2px solid var(--glass-30);
+    background: transparent;
+}
+
+#editormd.editormd .editormd-preview-container del {
+    opacity: 0.7;
+}
+
+#editormd.editormd .editormd-preview-container input[type="checkbox"] {
+    margin-right: 0.5em;
+    vertical-align: -0.1em;
+    accent-color: var(--accent);
+}
+
+#editormd.editormd .editormd-preview-container kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    border: 1px solid var(--glass-25);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--glass-08);
+    color: var(--text-primary);
+    font-size: 0.8em;
+    line-height: 1.4;
+}
+
+/* 深色主题下代码高亮 token 换成可读配色（亮色保留 prettify 默认浅色） */
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .pln {
+    color: var(--glass-90);
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .com {
+    color: var(--glass-40);
+    font-style: italic;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .kwd {
+    color: #c586c0;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .str,
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .atv {
+    color: #ce9178;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .typ,
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .tag {
+    color: #4ec9b0;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .lit,
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .dec {
+    color: #b5cea8;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .pun {
+    color: var(--glass-75);
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .atn,
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .var {
+    color: #9cdcfe;
+}
+
+[data-theme="dark"] #editormd.editormd .editormd-preview-container pre .fun {
+    color: #dcdcaa;
+}
+
+/* ---------- editor.md 弹窗 / 下拉菜单主题化 ---------- */
+.editormd-dialog {
+    background: var(--modal-bg) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--glass-15) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 18px 48px var(--black-50) !important;
+}
+
+.editormd-dialog-header {
+    border-bottom-color: var(--glass-10) !important;
+}
+
+.editormd-dialog-header:hover {
+    background: var(--glass-05) !important;
+}
+
+.editormd-dialog-title {
+    color: var(--text-primary);
+}
+
+.editormd-dialog-close {
+    color: var(--glass-40) !important;
+}
+
+.editormd-dialog-close:hover {
+    color: var(--accent) !important;
+}
+
+.editormd-dialog-footer {
+    border-top: 1px solid var(--glass-10);
+    margin-top: 12px;
+    padding-top: 12px;
+}
+
+.editormd-dialog-container h1,
+.editormd-dialog-container h2,
+.editormd-dialog-container h3 {
+    color: var(--text-primary);
+}
+
+.editormd-dialog-container h1 .fa {
+    color: var(--accent) !important;
+}
+
+.editormd-dialog-container a {
+    color: var(--accent);
+}
+
+.editormd-dialog-container p {
+    color: var(--glass-70);
+}
+
+.editormd-dialog-container .editormd-btn,
+.editormd-dialog-container button,
+.editormd-dialog-container input[type="submit"],
+.editormd-dialog-footer .editormd-btn,
+.editormd-dialog-footer button,
+.editormd-dialog-footer input[type="submit"] {
+    color: var(--text-primary);
+    background: var(--glass-08);
+    border: 1px solid var(--glass-20);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.editormd-dialog-container .editormd-btn:hover,
+.editormd-dialog-container button:hover,
+.editormd-dialog-container input[type="submit"]:hover,
+.editormd-dialog-footer .editormd-btn:hover,
+.editormd-dialog-footer button:hover,
+.editormd-dialog-footer input[type="submit"]:hover {
+    background: var(--accent-15);
+    border-color: var(--accent-35);
+}
+
+.editormd-form input[type="text"],
+.editormd-form input[type="number"],
+.editormd-form select,
+.editormd-dialog-container input[type="text"],
+.editormd-dialog-container input[type="url"],
+.editormd-dialog-container textarea,
+.editormd-code-block-dialog textarea,
+.editormd-preformatted-text-dialog textarea {
+    color: var(--text-primary) !important;
+    background: var(--glass-05) !important;
+    border: 1px solid var(--glass-20) !important;
+    border-radius: 8px;
+}
+
+.editormd-form label,
+.editormd-dialog-container label {
+    color: var(--glass-60);
+}
+
+.editormd-dropdown-menu {
+    background: var(--dropdown-bg) !important;
+    border-color: var(--glass-15) !important;
+    border-radius: 10px;
+    box-shadow: 0 10px 30px var(--black-50) !important;
+}
+
+.editormd-dropdown-menu > li + li {
+    border-top-color: var(--glass-10) !important;
+}
+
+.editormd-dropdown-menu > li > a {
+    color: var(--glass-70) !important;
+}
+
+.editormd-dropdown-menu > li > a:hover {
+    background: var(--accent-12) !important;
+    color: var(--text-primary) !important;
+}
+
+.editormd-mask {
+    background: var(--black-65) !important;
+}
+
+.editormd-dialog-mask-bg {
+    background: var(--modal-bg) !important;
+}
+
+.editormd-grid-table,
+.editormd-grid-table-row a {
+    border-color: var(--glass-15) !important;
+    color: var(--glass-60) !important;
+}
+
+.editormd-grid-table-row a.selected,
+.editormd-grid-table-row a:hover {
+    background: var(--accent-15) !important;
+    color: var(--accent) !important;
+}
+
+/* ---------- 表单内其它细节 ---------- */
+#publishForm input:-webkit-autofill,
+#publishForm input:-webkit-autofill:hover,
+#publishForm input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--text-primary);
+    transition: background-color 99999s ease-in-out 0s;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+    .wb-shell {
+        margin-top: 1.4rem;
+        padding: 0 0.9rem;
+    }
+
+    .wb-card {
+        padding: 1.6rem 1.35rem 1.1rem;
+        border-radius: 18px;
+    }
+}
+
+@media (max-width: 600px) {
+    .wb-shell {
+        margin: 0.9rem auto 1.6rem;
+        padding: 0 0.6rem;
+    }
+
+    .wb-card {
+        padding: 1.25rem 1rem 0.9rem;
+        border-radius: 16px;
+    }
+
+    .wb-title {
+        font-size: 1.55rem;
+    }
+
+    .wb-title-hint {
+        font-size: 0.72rem;
+    }
+
+    .wb-more-desc {
+        display: none;
+    }
+
+    .wb-actions {
+        gap: 0.55rem;
+    }
+
+    .wb-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+        padding: 0.6rem 1rem;
+    }
+
+    .wb-back-link {
+        flex-basis: 100%;
+        margin-left: 0;
+        justify-content: center;
+        padding-top: 0.2rem;
+    }
+
+    #editormd.editormd .CodeMirror pre {
+        font-size: 0.95rem;
+    }
+}
+
+/* 减少动态效果偏好：关闭动画 */
+@media (prefers-reduced-motion: reduce) {
+    .wb-card {
+        animation: none !important;
+    }
+
+    .wb-skeleton,
+    .wb-spinner {
+        animation: none !important;
+    }
+
+    .wb-btn,
+    .wb-more-chevron,
+    .wb-title {
+        transition: none !important;
+    }
+}

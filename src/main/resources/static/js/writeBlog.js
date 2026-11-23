@@ -1,41 +1,165 @@
-// 0. 初始化 Editor.md 编辑器
+// 0. 初始化 Editor.md 编辑器（本地静态资源；失败时降级为纯文本 textarea）
 let editor;
-$(function() {
-    editor = editormd("editormd", {
-        width: "100%",
-        height: 640,
-        path: "https://cdn.jsdelivr.net/npm/editor.md@1.5.0/lib/",
-        placeholder: "请输入博客内容，支持 Markdown 语法",
-        syncScrolling: "single",
-        saveHTMLToTextarea: true,
-        // 工具栏图片按钮保持立即上传（Editor.md 1.5.0 不支持 imageUpload 作为 function callback）
-        // 粘贴图片通过 base64 延迟到发布时上传
-        imageUpload: true,
-        imageFormats: ["jpg", "jpeg", "gif", "png", "webp"],
-        imageUploadURL: "/api/upload/image",
-        toolbarIcons: function() {
-            return ["undo", "redo", "|",
-                    "bold", "italic", "strikethrough", "|",
-                    "h1", "h2", "h3", "h4", "h5", "h6", "|",
-                    "quote", "list-ul", "list-ol", "hr", "table", "checkbox", "|",
-                    "link", "image", "code", "code-block", "|",
-                    "emoji", "tex", "|",
-                    "search-replace", "html-entities", "help", "|",
-                    "watch", "preview", "fullscreen"];
-        },
-        emoji: true,
-        tex: true,
-        flowChart: true,
-        sequenceDiagram: true,
-        searchReplace: true,
-        codeFold: true,
-        onload: function() {
-            // 拦截剪贴板二进制图片粘贴（微信截图/Win+Shift+S/QQ/本地文件）
-            // 读图片二进制 → base64 → 插入编辑器（延迟到发布时统一上传 COS）
-            initClipboardImagePaste();
+var EDITOR_INIT_TIMEOUT = 6000;   // 编辑器初始化超时（毫秒），超时降级
+var editorFallbackActive = false;
+var editorInitTimer = null;
+
+// 移除加载骨架（编辑器就绪/降级时调用）
+function removeEditorLoading() {
+    var loading = document.getElementById('wbEditorLoading');
+    if (loading && loading.parentNode) {
+        loading.parentNode.removeChild(loading);
+    }
+}
+
+// 编辑器不可用：显示原生 textarea，保证正文仍可输入（草稿/发布走 textarea 路径）
+function showEditorFallback() {
+    if (editorFallbackActive) return;
+    editorFallbackActive = true;
+    if (editorInitTimer) {
+        clearTimeout(editorInitTimer);
+        editorInitTimer = null;
+    }
+    removeEditorLoading();
+
+    var contentEl = document.getElementById('content');
+    if (contentEl) {
+        // 编辑器若已部分初始化，先把已有内容同步回 textarea
+        if (editor && typeof editor.getMarkdown === 'function') {
+            try {
+                contentEl.value = editor.getMarkdown();
+            } catch (e) {
+                // 忽略读取失败，保留 textarea 原内容
+            }
         }
+        contentEl.style.display = 'block';
+    }
+
+    var editormdEl = document.getElementById('editormd');
+    if (editormdEl) {
+        editormdEl.classList.add('wb-editor-failed');
+        // 隐藏 editormd 生成的结构（保留原生 textarea 供输入）
+        for (var i = 0; i < editormdEl.children.length; i++) {
+            var child = editormdEl.children[i];
+            if (child.tagName === 'TEXTAREA') continue;
+            child.style.display = 'none';
+        }
+        // 清掉 editor.md 设置的固定高度，让 textarea 自然撑开
+        if (editormdEl.style.height) {
+            editormdEl.setAttribute('data-wb-height', editormdEl.style.height);
+            editormdEl.style.height = 'auto';
+        }
+    }
+
+    var note = document.getElementById('editorFallbackNote');
+    if (note) note.hidden = false;
+
+    showToast('编辑器加载失败，可用纯文本编辑', 'error');
+}
+
+// 编辑器初始化成功：移除骨架；若曾超时降级则恢复富文本编辑
+function onEditorReady() {
+    removeEditorLoading();
+    if (editorInitTimer) {
+        clearTimeout(editorInitTimer);
+        editorInitTimer = null;
+    }
+    if (editorFallbackActive) {
+        editorFallbackActive = false;
+        var contentEl = document.getElementById('content');
+        if (contentEl) contentEl.style.display = 'none';
+        var note = document.getElementById('editorFallbackNote');
+        if (note) note.hidden = true;
+        var editormdEl = document.getElementById('editormd');
+        if (editormdEl) {
+            editormdEl.classList.remove('wb-editor-failed');
+            for (var i = 0; i < editormdEl.children.length; i++) {
+                var child = editormdEl.children[i];
+                if (child.tagName === 'TEXTAREA') continue;
+                child.style.display = '';
+            }
+            var savedHeight = editormdEl.getAttribute('data-wb-height');
+            if (savedHeight) {
+                editormdEl.style.height = savedHeight;
+                editormdEl.removeAttribute('data-wb-height');
+            }
+        }
+        showToast('编辑器已加载完成', 'success');
+    }
+    // 拦截剪贴板二进制图片粘贴（微信截图/Win+Shift+S/QQ/本地文件）
+    // 读图片二进制 → base64 → 插入编辑器（延迟到发布时统一上传 COS）
+    initClipboardImagePaste();
+}
+
+function initEditor() {
+    // JS 资源缺失时直接降级，避免白屏
+    if (typeof editormd !== 'function') {
+        showEditorFallback();
+        return;
+    }
+    // 6 秒内未完成初始化则降级，保证正文仍可编辑
+    editorInitTimer = setTimeout(function() {
+        editorInitTimer = null;
+        if (!editor || !editor.cm) {
+            showEditorFallback();
+        }
+    }, EDITOR_INIT_TIMEOUT);
+
+    try {
+        editor = editormd("editormd", {
+            width: "100%",
+            height: 600,
+            // 本地化运行时资源：lib/ 下动态加载 codemirror/marked/prettify 等
+            path: "/vendor/editor.md/lib/",
+            placeholder: "输入文字，内容将自动保存",
+            syncScrolling: "single",
+            saveHTMLToTextarea: true,
+            // 写作优先：默认单栏编辑，工具栏可切换预览（避免首屏一分为二）
+            watch: false,
+            autoFocus: false,
+            lineNumbers: false,
+            // 工具栏图片按钮保持立即上传（Editor.md 1.5.0 不支持 imageUpload 作为 function callback）
+            // 粘贴图片通过 base64 延迟到发布时上传
+            imageUpload: true,
+            imageFormats: ["jpg", "jpeg", "gif", "png", "webp"],
+            imageUploadURL: "/api/upload/image",
+            toolbarIcons: function() {
+                // 修正 editormd 1.5.0 不识别的图标键：strikethrough→del、search-replace→search
+                return ["undo", "redo", "|",
+                        "bold", "del", "italic", "|",
+                        "h1", "h2", "h3", "h4", "h5", "h6", "|",
+                        "quote", "list-ul", "list-ol", "hr", "|",
+                        "table", "link", "image", "code", "code-block", "|",
+                        "emoji", "|",
+                        "search", "html-entities", "help", "|",
+                        "watch", "preview", "fullscreen"];
+            },
+            emoji: true,
+            tex: true,
+            // 关闭 flow/sequence 图表方言：不再加载 raphael/flowchart/sequence/underscore，
+            // 预览也不会渲染这两个语法块（保留 emoji/tex）
+            searchReplace: true,
+            codeFold: true,
+            onload: function() {
+                onEditorReady();
+            }
+        });
+    } catch (err) {
+        console.error('编辑器初始化失败', err);
+        showEditorFallback();
+    }
+}
+
+// jQuery 可用时走 ready；jQuery 自身加载失败时也要能降级
+if (typeof $ === 'function') {
+    $(function() {
+        initEditor();
     });
-});
+} else {
+    document.addEventListener('DOMContentLoaded', function() {
+        showEditorFallback();
+    });
+}
 
 // ==================== 全局常量与页面状态 ====================
 // 图片大小上限统一 5MB（与后端 /api/upload/base64 的单张解码限制保持一致）
@@ -718,7 +842,7 @@ function collectDraft() {
     var contentEl = document.getElementById('content');
     var coverUrlInput = document.getElementById('coverImageUrl');
     var content = '';
-    if (editor && typeof editor.getMarkdown === 'function') {
+    if (!editorFallbackActive && editor && typeof editor.getMarkdown === 'function') {
         content = editor.getMarkdown();
     } else if (contentEl) {
         content = contentEl.value;
@@ -795,15 +919,37 @@ function saveDraftToStorage(silent) {
     }
 }
 
+// 顶部自动保存状态提示（纯 DOM 构建，避免字符串拼接）
+function updateDraftStatus(text, dirty) {
+    var el = document.getElementById('wbDraftStatus');
+    if (!el) return;
+    el.classList.toggle('is-dirty', !!dirty);
+    el.textContent = '';
+    var icon = document.createElement('i');
+    icon.className = 'bi ' + (dirty ? 'bi-pencil' : 'bi-cloud-check');
+    el.appendChild(icon);
+    el.appendChild(document.createTextNode(' ' + text));
+}
+
+function formatClockTime() {
+    try {
+        return new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+        return '';
+    }
+}
+
 // 手动“保存草稿”按钮
 function saveDraftManually() {
     if (isPublished) return;
     var result = saveDraftToStorage(false);
     if (result === 'ok') {
         draftDirty = false;
+        updateDraftStatus('草稿已保存 ' + formatClockTime(), false);
         showToast('草稿已保存', 'success');
     } else if (result === 'degraded') {
         draftDirty = false;
+        updateDraftStatus('草稿已保存 ' + formatClockTime(), false);
         showToast('草稿已保存（本地空间有限，封面未包含在草稿中）', 'warning');
     } else {
         showToast('草稿保存失败：本地存储空间不足，请复制正文后手工备份', 'error');
@@ -826,6 +972,7 @@ function clearDraft() {
 function onDraftChange() {
     if (isApplyingDraft) return;
     draftDirty = true;
+    updateDraftStatus('有修改未保存', true);
     scheduleDraftAutoSave();
 }
 
@@ -838,6 +985,7 @@ function scheduleDraftAutoSave() {
         if (!draftHasContent(draft)) return;
         if (saveDraftToStorage(true) !== 'failed') {
             draftDirty = false;
+            updateDraftStatus('草稿已自动保存 ' + formatClockTime(), false);
         }
     }, DRAFT_SAVE_INTERVAL);
 }
@@ -861,9 +1009,14 @@ function bindEditorDraftEvents() {
     setTimeout(bindEditorDraftEvents, 200);
 }
 
-// 恢复编辑器正文（编辑器未就绪时轮询等待）
+// 恢复编辑器正文（编辑器未就绪时轮询等待；降级模式直接写 textarea）
 function setEditorContent(markdown, retries) {
     retries = retries || 0;
+    if (editorFallbackActive) {
+        var contentEl = document.getElementById('content');
+        if (contentEl) contentEl.value = markdown || '';
+        return;
+    }
     if (editor && editor.cm) {
         isApplyingDraft = true;
         try {
@@ -925,6 +1078,7 @@ function applyDraft(draft) {
     restoreDraftTags(draft.tags);
     restoreDraftCover(draft);
     draftDirty = false;
+    updateDraftStatus('已恢复本地草稿', false);
     showToast('草稿已恢复', 'success');
 }
 
@@ -956,9 +1110,11 @@ function initDraft() {
     var saveBtn = document.getElementById('saveDraftBtn');
     if (saveBtn) saveBtn.addEventListener('click', saveDraftManually);
 
-    // 标题输入、编辑器内容变化都触发自动保存
+    // 标题输入、编辑器（或降级 textarea）内容变化都触发自动保存
     var titleInput = document.getElementById('title');
     if (titleInput) titleInput.addEventListener('input', onDraftChange);
+    var contentTextarea = document.getElementById('content');
+    if (contentTextarea) contentTextarea.addEventListener('input', onDraftChange);
     bindEditorDraftEvents();
 
     // 离开页面时若有未保存到草稿的修改，提示确认
@@ -1028,8 +1184,8 @@ async function handlePublishSubmit(e) {
     var rawTitle = titleInput ? titleInput.value : '';
     var rawContent = contentEl ? contentEl.value : '';
 
-    // 正文以编辑器 Markdown 为准回填隐藏 textarea
-    if (editor && typeof editor.getMarkdown === 'function') {
+    // 正文以编辑器 Markdown 为准回填隐藏 textarea；编辑器降级时直接用 textarea 内容
+    if (!editorFallbackActive && editor && typeof editor.getMarkdown === 'function') {
         rawContent = editor.getMarkdown();
         if (contentEl) contentEl.value = rawContent;
     }
