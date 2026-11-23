@@ -18,8 +18,8 @@
     <!-- 2.blogList -->
     <main class="container-fluid my-4">
         <div class="row main-container">
-            <!-- 左侧栏 -->
-            <aside class="col-lg-2 col-md-3 mb-4">
+            <!-- 左侧栏：<lg 时排在正文之后（order-2），桌面端回到最左（order-lg-1） -->
+            <aside class="col-12 col-md-6 col-lg-2 mb-4 order-2 order-lg-1">
                 <div class="sidebar-left">
                     <div class="sidebar-section">
                         <div th:replace="~{fragment/weather :: weather}"></div>
@@ -42,8 +42,8 @@
                 </div>
             </aside>
 
-            <!-- 中间内容 -->
-            <div class="col-lg-8 col-md-6 mb-4">
+            <!-- 中间内容：<lg 时整行排在侧栏之前（order-1），桌面端保持 col-lg-8 且回到中间（order-lg-2） -->
+            <div class="col-12 col-lg-8 mb-4 order-1 order-lg-2">
                 <!-- 搜索与筛选 -->
                 <div class="search-container mb-4">
                     <form th:action="@{/}" method="get" class="search-form" id="searchForm">
@@ -105,7 +105,7 @@
                                 </h5>
                                 <!-- 摘要 -->
                                 <p class="card-text text-muted small mb-2"
-                                   th:text="${b.brief}+'...'">摘要...</p>
+                                   th:text="${b.brief}">摘要...</p>
                                 <!-- 标签移到摘要下方 -->
                                 <div class="blog-tags" th:if="${b.t_id != null and b.t_id.tagList != null and !b.t_id.tagList.isEmpty()}">
                                     <th:block th:each="tagId : ${b.t_id.tagList}">
@@ -245,8 +245,8 @@
                 </div>
             </div>
 
-            <!-- 右侧栏 -->
-            <aside class="col-lg-2 col-md-3 mb-4">
+            <!-- 右侧栏：<lg 时排在正文/左侧栏之后（order-3），桌面端回到最右（order-lg-3） -->
+            <aside class="col-12 col-md-6 col-lg-2 mb-4 order-3 order-lg-3">
                 <div class="sidebar-right">
                     <!-- 签到Widget -->
                     <div class="sidebar-section sign-in-widget" id="signInWidget">

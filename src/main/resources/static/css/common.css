@@ -709,8 +709,24 @@ hr {
     /* 阅读宽度：正文最长 800px 并水平居中，超宽屏下保持舒适行长 */
     max-width: 800px;
     margin: 0 auto;
+    /* 正文半透明实底卡片：直接压在背景图上时文字对比度不足，加一层底色提升可读性。
+       padding 计入 max-width（全局 border-box），正文仍保持 800px 限宽。 */
+    padding: 24px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-12);
+    background: rgba(18, 22, 34, 0.55);
+    box-shadow: 0 8px 28px var(--black-30);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     /* 超长 URL / 连续字符串在窄屏下强制换行，避免正文撑出横向滚动条 */
     overflow-wrap: break-word;
+}
+
+/* 亮色主题：正文卡片更不透明，避免背景图透出导致文字发灰 */
+[data-theme="light"] .blog-content {
+    background: rgba(250, 246, 238, 0.9);
+    border-color: rgba(120, 96, 60, 0.14);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
 }
 
 /* 正文段落节奏：相邻段间距 1em（16px） */
@@ -727,6 +743,8 @@ hr {
 .blog-content h6 {
     line-height: 1.4;
     color: var(--text-primary);
+    /* TOC / 锚点跳转时让标题落在视口上方留白之下，避免被遮挡 */
+    scroll-margin-top: 88px;
 }
 
 .blog-content h1 {
@@ -769,64 +787,110 @@ hr {
     margin-bottom: 0;
 }
 
-.blog-content img {
-    max-width: 100%;
-    height: auto;
-    display: block;
-    margin: 1em auto;
-    border: 1px solid var(--glass-30);
-    border-radius: 4px;
-    box-shadow: 0 2px 8px var(--black-30);
+/* ===== 正文目录（TOC）：blogContent.js 生成，标题数 >= 2 时才插入 ===== */
+.blog-toc {
+    margin: 0 0 1.5em;
+    padding: 0.65em 1em;
+    background: var(--glass-04);
+    border: 1px solid var(--glass-12);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    line-height: 1.6;
 }
 
-/* 正文图片包装器（JS 动态包裹） */
-.blog-img-wrapper {
-    display: table;
-    position: relative;
-    cursor: pointer;
-    margin: 1em auto;
-    max-width: 100%;
-}
-
-.blog-img-wrapper img {
-    display: block;
-    max-width: 100%;
-    max-height: 70vh;
-    height: auto;
-    width: auto;
-    object-fit: contain;
-    /* 外层 .blog-img-wrapper 已负责与正文的间距，图片自身不再叠加 margin，避免双重 1em */
-    margin: 0;
-    border: 1px solid var(--glass-30);
-    border-radius: 4px;
-    box-shadow: 0 2px 8px var(--black-30);
-}
-
-.blog-img-overlay {
-    position: absolute;
-    inset: 0;
-    background: var(--black-00);
-    border-radius: 4px;
+.blog-toc > summary {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
-    opacity: 0;
-    transition: opacity 0.25s, background 0.25s;
-    pointer-events: none;
+    gap: 0.5em;
+    color: var(--glass-80);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
 }
 
-.blog-img-wrapper:hover .blog-img-overlay {
-    opacity: 1;
-    background: var(--black-45);
+/* 隐藏浏览器默认三角，改用 CSS 画的三角，展开时旋转 90° */
+.blog-toc > summary::-webkit-details-marker {
+    display: none;
 }
 
-.blog-img-overlay span {
-    font-size: 0.85rem;
-    color: var(--text-primary);
-    background: var(--black-60);
-    padding: 0.25rem 0.7rem;
+.blog-toc > summary::before {
+    content: '';
+    width: 0;
+    height: 0;
+    border-left: 5px solid currentColor;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    transition: transform 0.2s ease;
+}
+
+.blog-toc[open] > summary::before {
+    transform: rotate(90deg);
+}
+
+.blog-toc > summary:hover {
+    color: var(--accent);
+}
+
+/* 目录列表要覆盖 .blog-content ul / li 的正文列表缩进与间距 */
+.blog-content .blog-toc-list {
+    list-style: none;
+    margin: 0.6em 0 0;
+    padding: 0;
+}
+
+.blog-content .blog-toc-item {
+    margin: 0.15em 0;
+    line-height: 1.5;
+}
+
+.blog-content .blog-toc-level-2 {
+    padding-left: 1em;
+}
+
+.blog-content .blog-toc-level-3 {
+    padding-left: 2em;
+}
+
+/* 覆盖 .blog-content a 的主题色下划线，目录链接更轻 */
+.blog-content .blog-toc-link {
+    display: inline-block;
+    padding: 1px 0;
+    color: var(--glass-70);
+    border-bottom: none;
+    text-decoration: none;
+    transition: color 0.2s ease;
+}
+
+.blog-content .blog-toc-link:hover {
+    color: var(--accent);
+    border-bottom: none;
+}
+
+.blog-content img {
+    max-width: 100%;
+    /* 原 .blog-img-wrapper 的 70vh 高度约束改由图片自身承担，避免超长图撑满正文 */
+    max-height: 70vh;
+    height: auto;
+    display: block;
+    margin: 1em auto;
+    border: 1px solid var(--glass-30);
     border-radius: 4px;
+    box-shadow: 0 2px 8px var(--black-30);
+    /* 点击放大由 blogContent.js 事件委托实现，光标提示可点 */
+    cursor: zoom-in;
+    transition: transform 0.25s ease, filter 0.25s ease;
+}
+
+/* 正文图片交互：悬停轻微变暗/放大，提示可点击查看原图 */
+.blog-content a img {
+    /* 图片包在链接里时保留链接跳转语义，不显示放大光标 */
+    cursor: pointer;
+}
+
+.blog-content img:hover {
+    filter: brightness(0.92);
+    transform: scale(1.01);
 }
 
 /* 代码块样式 */
@@ -859,6 +923,16 @@ hr {
     font-size: inherit;
 }
 
+/* highlight.js 代码高亮：token 配色由本地主题样式表提供（blogContent.js 按 data-theme 切换），
+   这里让 .hljs 不再自绘 GitHub 黑/白底，代码块底色/圆角沿用站点 .blog-content pre */
+.blog-content pre code.hljs {
+    display: block;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    overflow-x: visible;
+}
+
 /* 表格样式 */
 .blog-content table {
     border-collapse: collapse;
@@ -887,6 +961,8 @@ hr {
 .blog-content th {
     background-color: var(--accent-20);
     font-weight: bold;
+    /* 表头不换行；单元格内容仍正常换行，宽表由 .table-wrapper 横向滚动兜底 */
+    white-space: nowrap;
 }
 
 /* 表格对齐支持 */
@@ -936,6 +1012,37 @@ hr {
 .blog-content del {
     text-decoration: line-through;
     opacity: 0.7;
+}
+
+/* 行内标记：mark 高亮、kbd 按键（暗/亮主题分别保证对比度） */
+.blog-content mark {
+    background: rgba(255, 208, 82, 0.35);
+    color: var(--text-primary);
+    padding: 0 0.25em;
+    border-radius: 3px;
+}
+
+[data-theme="light"] .blog-content mark {
+    background: rgba(255, 208, 82, 0.7);
+    color: #1a1e2b;
+}
+
+.blog-content kbd {
+    display: inline-block;
+    padding: 0.1em 0.45em;
+    font-family: 'Courier New', monospace;
+    font-size: 0.85em;
+    line-height: 1.4;
+    color: var(--text-primary);
+    background: var(--glass-12);
+    border: 1px solid var(--glass-30);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+}
+
+[data-theme="light"] .blog-content kbd {
+    background: rgba(0, 0, 0, 0.05);
+    border-color: rgba(0, 0, 0, 0.25);
 }
 
 /* 引用块样式：加大内边距，装饰引号缩小并让出正文区域 */

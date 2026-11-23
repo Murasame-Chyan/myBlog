@@ -53,7 +53,7 @@
                         </h5>
                         
                         <p class="card-text text-muted small mb-3"
-                           th:text="${a.brief}+'...'">摘要...</p>
+                           th:text="${a.brief}">摘要...</p>
                         
                         <div class="archive-actions" style="margin: 0 0 0.75rem 0;">
                             <button type="button" class="btn btn-sm btn-outline-primary archive-recover-btn"
@@ -81,7 +81,6 @@
                                 <span th:each="tag : ${allTags}" th:if="${tag.id == tagId}" class="blog-tag" th:text="${tag.tagName}">标签</span>
                             </th:block>
                         </div>
-                    </div>
                     </div>
                 </div>
 

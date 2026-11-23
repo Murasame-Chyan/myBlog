@@ -1,10 +1,12 @@
+/* 天气内容直接落在父级 .sidebar-left 卡片里，不再自绘一层卡片外框，
+   避免“卡片套卡片”的双层边框；内部排版样式保持不变 */
 .weather-component {
-    background: var(--weather-bg);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--weather-border);
-    border-radius: 14px;
-    padding: 18px 16px;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: none;
+    border-radius: 0;
+    padding: 0;
     color: var(--text-primary);
     text-align: center;
 }
