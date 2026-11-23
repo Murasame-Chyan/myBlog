@@ -37,6 +37,103 @@ $(function() {
     });
 });
 
+// ==================== 全局常量与页面状态 ====================
+// 图片大小上限统一 5MB（与后端 /api/upload/base64 的单张解码限制保持一致）
+var MAX_IMAGE_MB = 5;
+var MAX_IMAGE_SIZE = MAX_IMAGE_MB * 1024 * 1024;
+// 标签名长度上限
+var TAG_NAME_MAX = 64;
+// 合法标签名：字母、数字、中文、空格与 . _ + # -（与后端 TagServiceImpl 的校验保持一致）
+// 引号、尖括号、反斜杠等字符一律拒绝，避免标签名被拼进 HTML/属性
+var TAG_NAME_PATTERN = /^[\p{L}\p{N} ._+#-]+$/u;
+var MAX_TAGS = 10;
+
+// 单次发布最多处理的 base64 图片数量
+var MAX_BASE64_IMAGES = 50;
+// 匹配 Markdown 语法的 base64 图片
+var BASE64_IMG_RE = /!\[([^\]]*)\]\((data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+)\)/gi;
+
+// 草稿 key：新稿 blog_draft_new，编辑稿 blog_draft_edit_<blogId>，避免新稿/编辑稿互相覆盖
+var DRAFT_KEY_PREFIX = 'blog_draft';
+// 旧版本单一草稿 key，仅用于兼容读取（升级后旧草稿不丢）
+var LEGACY_DRAFT_KEY = 'blog_draft';
+// 输入后约 5s 自动保存一次草稿（节流）
+var DRAFT_SAVE_INTERVAL = 5000;
+
+// 标签选择状态：{ id: null|number, name: string }
+let selectedTags = [];
+let tagSearchTimer = null;
+// 下拉框中“创建新标签”的候选名称
+let pendingNewTagName = '';
+
+// 待上传封面 base64（选文件时暂存，发布时上传 COS）
+var _pendingCoverBase64 = null;
+
+// 提交/发布状态
+var isSubmitting = false;     // 防重复提交锁
+var isPublished = false;      // 已成功发布（等待跳转，期间不再允许提交）
+
+// 草稿自动保存状态
+var draftDirty = false;           // 是否有尚未写入 localStorage 的修改
+var draftSaveTimer = null;        // 自动保存节流定时器
+var draftQuotaWarned = false;     // 存储空间不足的提示只弹一次
+var isApplyingDraft = false;      // 正在恢复草稿（期间忽略编辑器 change 事件）
+var editorDraftBindRetries = 0;
+
+// 发布进度遮罩的隐藏定时器
+var publishOverlayTimer = null;
+var publishBtnOriginalLabel = null;
+
+// ==================== 通用工具 ====================
+// 当前编辑的博客 id：新建为 0
+function getEditingBlogId() {
+    var el = document.getElementById('getBlogId');
+    if (!el) return 0;
+    var id = parseInt(el.value, 10);
+    return isNaN(id) || id < 0 ? 0 : id;
+}
+
+// 服务端回填的标签列表（防止模板未渲染时取到 undefined）
+function getKnownTags() {
+    return (typeof allTags !== 'undefined' && Array.isArray(allTags)) ? allTags : [];
+}
+
+// 编辑模式下服务端回填的已选标签 id
+function getPreSelectedTagIds() {
+    return (typeof preSelectedTagIds !== 'undefined' && Array.isArray(preSelectedTagIds)) ? preSelectedTagIds : [];
+}
+
+// 校验标签名：合法返回 null，否则返回具体原因
+function validateTagName(name) {
+    if (!name) return '标签名不能为空';
+    if (name.length > TAG_NAME_MAX) return '标签名不能超过 ' + TAG_NAME_MAX + ' 个字符';
+    if (!TAG_NAME_PATTERN.test(name)) return '标签名仅支持字母、数字、中文、空格及 . _ + # -';
+    return null;
+}
+
+// 估算 base64 dataURL 解码后的字节数（用于上传前的 5MB 预检）
+function estimateBase64Bytes(dataUrl) {
+    if (!dataUrl) return 0;
+    var comma = dataUrl.indexOf(',');
+    var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    var padding = 0;
+    if (base64.slice(-2) === '==') padding = 2;
+    else if (base64.slice(-1) === '=') padding = 1;
+    return Math.floor(base64.length * 3 / 4) - padding;
+}
+
+// 草稿保存时间展示
+function formatDraftTime(ts) {
+    if (!ts) return '';
+    try {
+        var d = new Date(ts);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleString('zh-CN', { hour12: false });
+    } catch (e) {
+        return '';
+    }
+}
+
 // ---- 剪贴板二进制图片粘贴（微信截图 / Win+Shift+S / QQ / 本地文件） ----
 // 这类粘贴的剪贴板里是 image/png Blob，不是文本，CodeMirror 无法处理，需手动拦截
 function initClipboardImagePaste() {
@@ -61,7 +158,7 @@ function initClipboardImagePaste() {
 
         var imageBlob = null;
         for (var i = 0; i < items.length; i++) {
-            if (items[i].type && items[i].type.startsWith('image/')) {
+            if (items[i].type && items[i].type.indexOf('image/') === 0) {
                 imageBlob = items[i].getAsFile();
                 break;
             }
@@ -72,9 +169,9 @@ function initClipboardImagePaste() {
         e.preventDefault();
         e.stopPropagation();
 
-        // 限制图片大小（单张 15MB）
-        if (imageBlob.size > 15 * 1024 * 1024) {
-            showToast('图片大小不能超过 15MB，请压缩后重试', 'error');
+        // 限制图片大小（单张 5MB，与后端 base64 接口一致）
+        if (imageBlob.size > MAX_IMAGE_SIZE) {
+            showToast('图片大小不能超过 ' + MAX_IMAGE_MB + 'MB，请压缩后重试', 'error');
             return;
         }
 
@@ -91,10 +188,6 @@ function initClipboardImagePaste() {
 // ---- 延迟上传：base64 图片处理（发布时批量上传 COS） ----
 // 编辑阶段不上传，仅在发布时批量处理
 
-// 匹配 Markdown 语法的 base64 图片
-var BASE64_IMG_RE = /!\[([^\]]*)\]\((data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+)\)/gi;
-var MAX_BASE64_IMAGES = 50; // 单次发布最多上传 50 张
-
 // 扫描全文，返回去重后的 [{fullMatch, altText, dataUrl}]
 function collectBase64Images(markdown) {
     var matches = [];
@@ -109,29 +202,37 @@ function collectBase64Images(markdown) {
     return matches;
 }
 
-// 进度弹窗控制
+// ---- 发布进度弹窗 ----
 function showPublishOverlay(text) {
     var overlay = document.getElementById('publishOverlay');
     if (!overlay) return;
+    if (publishOverlayTimer) {
+        clearTimeout(publishOverlayTimer);
+        publishOverlayTimer = null;
+    }
     var textEl = document.getElementById('publishProgressText');
-    if (textEl) textEl.textContent = text;
+    if (textEl && text) textEl.textContent = text;
     overlay.classList.remove('fading');
     overlay.classList.add('active');
 }
+
 function updatePublishProgress(current, total) {
     var textEl = document.getElementById('publishProgressText');
-    if (textEl) textEl.textContent = '(' + current + '/' + total + ') 正在发布...';
+    if (textEl) textEl.textContent = '正在上传图片（' + current + '/' + total + '）...';
 }
+
 function hidePublishOverlay() {
     var overlay = document.getElementById('publishOverlay');
     if (!overlay) return;
     overlay.classList.add('fading');
-    setTimeout(function() {
+    if (publishOverlayTimer) clearTimeout(publishOverlayTimer);
+    publishOverlayTimer = setTimeout(function() {
+        publishOverlayTimer = null;
         overlay.classList.remove('active', 'fading');
     }, 200);
 }
 
-// 上传单张 base64 到 COS，返回 URL 或 null
+// 上传单张 base64 到 COS，返回 { url, error }
 async function uploadSingleBase64(dataUrl) {
     try {
         var res = await authFetch('/api/upload/base64', {
@@ -140,10 +241,13 @@ async function uploadSingleBase64(dataUrl) {
             body: JSON.stringify({ dataUrl: dataUrl })
         });
         var json = await res.json();
-        if (json.success === 1 && json.url) return json.url;
-        return null;
+        if (json && json.url && (json.success === 1 || json.code === 200)) {
+            return { url: json.url, error: null };
+        }
+        var message = (json && (json.message || json.msg)) || ('HTTP ' + res.status);
+        return { url: null, error: message };
     } catch (err) {
-        return null;
+        return { url: null, error: '网络错误' };
     }
 }
 
@@ -154,11 +258,11 @@ async function uploadBase64Batch(matches, onProgress) {
     var total = matches.length;
     for (var i = 0; i < total; i++) {
         if (onProgress) onProgress(i + 1, total);
-        var url = await uploadSingleBase64(matches[i].dataUrl);
-        if (url) {
-            urlMap[matches[i].dataUrl] = url;
+        var result = await uploadSingleBase64(matches[i].dataUrl);
+        if (result.url) {
+            urlMap[matches[i].dataUrl] = result.url;
         } else {
-            failed.push(matches[i].dataUrl);
+            failed.push({ dataUrl: matches[i].dataUrl, error: result.error });
         }
     }
     return { urlMap: urlMap, failed: failed };
@@ -173,55 +277,79 @@ function replaceBase64InMarkdown(markdown, urlMap) {
     return text;
 }
 
-// 封面延迟上传：选文件时 base64 暂存，发布时上传
-var _pendingCoverBase64 = null;
+// ==================== 标签选择器（全部使用 DOM API 渲染，杜绝属性注入） ====================
+function buildTagPoolChip(tag) {
+    var chip = document.createElement('span');
+    chip.className = 'tag-pool-chip';
+    chip.textContent = tag.tagName;
+    chip.addEventListener('click', function() {
+        selectTag(tag.id, tag.tagName);
+    });
+    return chip;
+}
 
-// ---- 标签选择器 ----
-const MAX_TAGS = 10;
-let selectedTags = [];       // { id: null|number, name: string }
-let tagSearchTimer = null;
+function buildTagDropdownItem(tag) {
+    var item = document.createElement('div');
+    item.className = 'tag-dropdown-item';
+    item.textContent = tag.tagName;
+    item.addEventListener('click', function() {
+        selectTag(tag.id, tag.tagName);
+    });
+    return item;
+}
 
 // 初始化：渲染标签池 + 回填编辑模式下的已选标签
 function initTags() {
+    selectedTags = [];
+    getPreSelectedTagIds().forEach(function(tagId) {
+        var found = getKnownTags().find(function(t) { return t.id === tagId; });
+        if (!found) return;
+        if (selectedTags.some(function(s) { return s.id === found.id; })) return;
+        selectedTags.push({ id: found.id, name: found.tagName });
+    });
     renderTagPool();
-    if (preSelectedTagIds && preSelectedTagIds.length > 0) {
-        preSelectedTagIds.forEach(function(tagId) {
-            const found = allTags.find(t => t.id === tagId);
-            if (found) {
-                selectTag(found.id, found.tagName);
-            }
-        });
-    }
+    renderSelectedChips();
 }
 
 function renderTagPool() {
-    const pool = document.getElementById('tagPool');
-    const available = allTags.filter(function(t) {
-        return !selectedTags.some(s => s.id === t.id);
+    var pool = document.getElementById('tagPool');
+    if (!pool) return;
+    pool.textContent = '';
+
+    var available = getKnownTags().filter(function(t) {
+        return !selectedTags.some(function(s) { return s.id === t.id; });
     });
-    const visible = available.slice(0, 10);
-    const hidden = available.length - visible.length;
-    let html = '';
-    visible.forEach(function(t) {
-        html += '<span class="tag-pool-chip" onclick="selectTag(' + t.id + ', \'' + escapeJs(t.tagName) + '\')">' +
-                escapeHtml(t.tagName) + '</span>';
-    });
-    if (hidden > 0) {
-        html += '<span class="tag-pool-more">+' + hidden + ' 更多</span>';
-    }
+
     if (available.length === 0) {
-        html = '<span class="tag-pool-empty">暂无可用标签，请搜索创建</span>';
+        var empty = document.createElement('span');
+        empty.className = 'tag-pool-empty';
+        empty.textContent = '暂无可用标签，请搜索创建';
+        pool.appendChild(empty);
+        return;
     }
-    pool.innerHTML = html;
+
+    available.slice(0, 10).forEach(function(t) {
+        pool.appendChild(buildTagPoolChip(t));
+    });
+
+    var hidden = available.length - Math.min(available.length, 10);
+    if (hidden > 0) {
+        var more = document.createElement('span');
+        more.className = 'tag-pool-more';
+        more.textContent = '+' + hidden + ' 更多';
+        pool.appendChild(more);
+    }
 }
 
+// 选中/取消选中一个已有标签（toggle 行为）
 function selectTag(tagId, tagName) {
-    // 已选中 → 取消选择（toggle 行为）
-    const idx = selectedTags.findIndex(s => s.id === tagId && s.name === tagName);
+    if (tagId === null || tagId === undefined) return;
+    var idx = selectedTags.findIndex(function(s) { return s.id === tagId; });
     if (idx !== -1) {
         selectedTags.splice(idx, 1);
         renderTagPool();
         renderSelectedChips();
+        onDraftChange();
         return;
     }
     if (selectedTags.length >= MAX_TAGS) {
@@ -231,309 +359,323 @@ function selectTag(tagId, tagName) {
     selectedTags.push({ id: tagId, name: tagName });
     renderTagPool();
     renderSelectedChips();
-    document.getElementById('tagSearchInput').value = '';
+    onDraftChange();
+    var input = document.getElementById('tagSearchInput');
+    if (input) input.value = '';
     hideDropdown();
 }
 
 function removeTag(idx) {
+    if (idx < 0 || idx >= selectedTags.length) return;
     selectedTags.splice(idx, 1);
     renderTagPool();
     renderSelectedChips();
+    onDraftChange();
 }
 
 function renderSelectedChips() {
-    const container = document.getElementById('selectedTags');
-    let html = '';
+    var container = document.getElementById('selectedTags');
+    if (!container) return;
+    container.textContent = '';
+
     selectedTags.forEach(function(t, i) {
-        const label = t.id ? t.name : t.name + ' (新)';
-        html += '<span class="tag-chip tag-chip-selected" onclick="removeTag(' + i + ')" title="点击移除">' +
-                escapeHtml(label) +
-                '<i class="bi bi-x" onclick="event.stopPropagation(); removeTag(' + i + ')"></i>' +
-                '</span>';
+        var chip = document.createElement('span');
+        chip.className = 'tag-chip tag-chip-selected';
+        chip.title = '点击移除';
+        chip.textContent = t.id != null ? t.name : (t.name + ' (新)');
+
+        var removeIcon = document.createElement('i');
+        removeIcon.className = 'bi bi-x';
+        removeIcon.addEventListener('click', function(e) {
+            e.stopPropagation();
+            removeTag(i);
+        });
+        chip.appendChild(removeIcon);
+        chip.addEventListener('click', function() {
+            removeTag(i);
+        });
+        container.appendChild(chip);
     });
-    container.innerHTML = html;
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    initTags();
-
-    const input = document.getElementById('tagSearchInput');
-    // 键入时搜索
-    input.addEventListener('input', function() {
-        clearTimeout(tagSearchTimer);
-        const q = this.value.trim();
-        if (!q) { showAllTagsDropdown(); return; }
-        tagSearchTimer = setTimeout(function() { searchTags(q); }, 150);
-    });
-    // 回车添加
-    input.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            handleTagInput();
-        }
-    });
-    // 聚焦时展示所有可选标签
-    input.addEventListener('focus', function() {
-        const q = this.value.trim();
-        if (q) { searchTags(q); }
-        else { showAllTagsDropdown(); }
-    });
-
-    // + 按钮：点击展开所有可选标签
-    document.getElementById('tagAddBtn').addEventListener('click', function(e) {
-        e.stopPropagation();
-        const dropdown = document.getElementById('tagSearchDropdown');
-        if (dropdown.style.display === 'block') {
-            hideDropdown();
-        } else {
-            showAllTagsDropdown();
-            document.getElementById('tagSearchInput').focus();
-        }
-    });
-
-    // 点击外部关闭下拉
-    document.addEventListener('click', function(e) {
-        const block = document.querySelector('.tag-block');
-        if (block && !block.contains(e.target)) {
-            hideDropdown();
-        }
-    });
-});
+// 创建新标签（只进前端待提交列表，发布时由后端在事务内创建）
+function tryCreateTag(rawName) {
+    var name = String(rawName == null ? '' : rawName).trim();
+    var reason = validateTagName(name);
+    if (reason) {
+        showToast(reason, 'warning');
+        return false;
+    }
+    if (selectedTags.some(function(s) { return String(s.name).toLowerCase() === name.toLowerCase(); })) {
+        showToast('标签「' + name + '」已添加', 'warning');
+        return false;
+    }
+    if (selectedTags.length >= MAX_TAGS) {
+        showToast('标签最多选择' + MAX_TAGS + '个', 'warning');
+        return false;
+    }
+    selectedTags.push({ id: null, name: name });
+    renderTagPool();
+    renderSelectedChips();
+    onDraftChange();
+    var input = document.getElementById('tagSearchInput');
+    if (input) input.value = '';
+    hideDropdown();
+    return true;
+}
 
 // 展示所有尚未选中的标签（点 + 或聚焦搜索框时触发）
 function showAllTagsDropdown() {
-    const dropdown = document.getElementById('tagSearchDropdown');
-    const results = document.getElementById('tagSearchResults');
-    const createHint = document.getElementById('tagCreateHint');
-    createHint.style.display = 'none';
+    var dropdown = document.getElementById('tagSearchDropdown');
+    var results = document.getElementById('tagSearchResults');
+    var createHint = document.getElementById('tagCreateHint');
+    if (!dropdown || !results) return;
 
-    const available = allTags.filter(function(t) {
-        return !selectedTags.some(s => s.id === t.id);
+    pendingNewTagName = '';
+    if (createHint) createHint.style.display = 'none';
+
+    var available = getKnownTags().filter(function(t) {
+        return !selectedTags.some(function(s) { return s.id === t.id; });
     });
+    results.textContent = '';
+
     if (available.length === 0) {
-        results.innerHTML = '<div class="tag-dropdown-empty">所有标签已选完</div>';
+        var empty = document.createElement('div');
+        empty.className = 'tag-dropdown-empty';
+        empty.textContent = '所有标签已选完';
+        results.appendChild(empty);
         dropdown.style.display = 'block';
         return;
     }
-    let html = '';
+
     available.slice(0, 8).forEach(function(t) {
-        html += '<div class="tag-dropdown-item" onclick="selectTag(' + t.id + ', \'' + escapeJs(t.tagName) + '\')">' +
-                escapeHtml(t.tagName) + '</div>';
+        results.appendChild(buildTagDropdownItem(t));
     });
     if (available.length > 8) {
-        html += '<div class="tag-dropdown-empty">还有 ' + (available.length - 8) + ' 个标签，请搜索筛选</div>';
+        var more = document.createElement('div');
+        more.className = 'tag-dropdown-empty';
+        more.textContent = '还有 ' + (available.length - 8) + ' 个标签，请搜索筛选';
+        results.appendChild(more);
     }
-    results.innerHTML = html;
     dropdown.style.display = 'block';
 }
 
 function searchTags(q) {
-    const dropdown = document.getElementById('tagSearchDropdown');
-    const results = document.getElementById('tagSearchResults');
-    const createHint = document.getElementById('tagCreateHint');
-    const newNameSpan = document.getElementById('tagNewName');
+    var dropdown = document.getElementById('tagSearchDropdown');
+    var results = document.getElementById('tagSearchResults');
+    var createHint = document.getElementById('tagCreateHint');
+    var newNameSpan = document.getElementById('tagNewName');
+    if (!dropdown || !results) return;
 
-    const keyword = q.toLowerCase();
+    var trimmed = String(q == null ? '' : q).trim();
+    var keyword = trimmed.toLowerCase();
     // 从 allTags 中搜索（不在 selected 中的）
-    const matched = allTags.filter(function(t) {
-        return t.tagName.toLowerCase().includes(keyword) &&
-               !selectedTags.some(s => s.id === t.id);
+    var matched = getKnownTags().filter(function(t) {
+        return t.tagName.toLowerCase().indexOf(keyword) !== -1 &&
+               !selectedTags.some(function(s) { return s.id === t.id; });
     });
 
-    let html = '';
+    results.textContent = '';
     matched.slice(0, 6).forEach(function(t) {
-        html += '<div class="tag-dropdown-item" onclick="selectTag(' + t.id + ', \'' + escapeJs(t.tagName) + '\')">' +
-                escapeHtml(t.tagName) + '</div>';
+        results.appendChild(buildTagDropdownItem(t));
     });
-    results.innerHTML = html;
 
-    const exactMatch = allTags.some(t => t.tagName.toLowerCase() === keyword);
-    const alreadySelected = selectedTags.some(s => s.name.toLowerCase() === keyword);
-    if (!exactMatch && !alreadySelected && q.length > 0) {
-        newNameSpan.textContent = q;
-        createHint.style.display = 'block';
-        createHint.onclick = function() { selectTag(null, q); };
+    var exactMatch = getKnownTags().some(function(t) { return t.tagName.toLowerCase() === keyword; });
+    var alreadySelected = selectedTags.some(function(s) { return String(s.name).toLowerCase() === keyword; });
+    if (trimmed && !exactMatch && !alreadySelected) {
+        pendingNewTagName = trimmed;
+        if (newNameSpan) newNameSpan.textContent = trimmed;
+        if (createHint) createHint.style.display = 'block';
     } else {
-        createHint.style.display = 'none';
+        pendingNewTagName = '';
+        if (createHint) createHint.style.display = 'none';
     }
 
-    dropdown.style.display = (html || createHint.style.display !== 'none') ? 'block' : 'none';
+    var hasResult = results.childNodes.length > 0;
+    dropdown.style.display = (hasResult || (createHint && createHint.style.display !== 'none')) ? 'block' : 'none';
 }
 
 function handleTagInput() {
-    const input = document.getElementById('tagSearchInput');
-    const q = input.value.trim();
+    var input = document.getElementById('tagSearchInput');
+    if (!input) return;
+    var q = input.value.trim();
     if (!q) return;
-    const exact = allTags.find(function(t) {
+
+    var exact = getKnownTags().find(function(t) {
         return t.tagName.toLowerCase() === q.toLowerCase() &&
-               !selectedTags.some(s => s.id === t.id);
+               !selectedTags.some(function(s) { return s.id === t.id; });
     });
     if (exact) {
         selectTag(exact.id, exact.tagName);
-    } else if (!selectedTags.some(s => s.name.toLowerCase() === q.toLowerCase())) {
-        selectTag(null, q);
+        input.value = '';
+        return;
     }
-    input.value = '';
+    // 新标签名先校验，不合法给出具体原因，输入不清空便于修改
+    tryCreateTag(q);
 }
 
 function hideDropdown() {
-    document.getElementById('tagSearchDropdown').style.display = 'none';
+    var dropdown = document.getElementById('tagSearchDropdown');
+    if (dropdown) dropdown.style.display = 'none';
+    pendingNewTagName = '';
 }
 
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
-}
-
-function escapeJs(str) {
-    return str.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
-}
-
-// ---- 发布博客 ----
-document.getElementById('publishForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const form = e.target;
-
-    if (editor && typeof editor.getMarkdown === 'function') {
-        document.getElementById('content').value = editor.getMarkdown();
-    }
-
-    const isEditMode = !!form.querySelector('input[name="id"]');
-    const formAction = isEditMode ? '/blogs/update' : '/blogs/publish';
-
-    const blogId = document.getElementById('getBlogId').value || '0';
-    const rawTitle = document.getElementById('title').value;
-    var rawContent = document.getElementById('content').value;
-
-    if (rawTitle.length > 255) {
-        showToast('标题不能超过255个字符', 'warning');
-        return;
-    }
-
-    if (selectedTags.length === 0) {
-        showToast('请至少选择一个标签！', 'warning');
-        return;
-    }
-
-    // ---- 延迟上传：扫描正文 + 封面中的 base64 图片，批量上传 COS ----
-    var finalContent = rawContent;
-    var finalCover = (document.getElementById('coverImageUrl')?.value || '');
-
-    // 收集正文 base64 图片
-    var bodyMatches = collectBase64Images(rawContent);
-
-    // 收集待上传封面（新选的，非已有 COS URL）
-    var coverNeedUpload = !!_pendingCoverBase64;
-    if (coverNeedUpload && !bodyMatches.some(function(m) { return m.dataUrl === _pendingCoverBase64; })) {
-        bodyMatches.push({ fullMatch: '', altText: 'cover', dataUrl: _pendingCoverBase64 });
-    }
-
-    if (bodyMatches.length > 0) {
-        showPublishOverlay('正在准备发布...');
-
-        var batchResult = await uploadBase64Batch(bodyMatches, function(current, total) {
-            updatePublishProgress(current, total);
-        });
-
-        // 替换正文中的 base64
-        if (Object.keys(batchResult.urlMap).length > 0) {
-            finalContent = replaceBase64InMarkdown(rawContent, batchResult.urlMap);
-            document.getElementById('content').value = finalContent;
-        }
-
-        // 封面 base64 上传成功 → 作为最终封面 URL
-        if (coverNeedUpload && batchResult.urlMap[_pendingCoverBase64]) {
-            finalCover = batchResult.urlMap[_pendingCoverBase64];
-            _pendingCoverBase64 = null;
-        }
-
-        hidePublishOverlay();
-
-        if (batchResult.failed.length > 0) {
-            showToast('发布成功（' + batchResult.failed.length + ' 张图片已保留在正文中）', 'info');
-        }
-    }
-
-    // ---- 提交发布 ----
-    try {
-        const tagIds = await resolveAllTagIds();
-        const body = new URLSearchParams({
-            title:   form.title.value,
-            content: finalContent,
-            id:      form.id?.value || '',
-            tagIds:  tagIds.join(','),
-            coverImage: finalCover
-        });
-        body.append('newTagNames', '');
-
-        const res = await authFetch(formAction, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body
-        });
-        if (!res.ok) throw await res.text();
-        const json = await res.json();
-        if (json.code === 200) {
-            clearDraft();
-            showToast(json.msg || '发布成功', 'success');
-            setTimeout(function() {
-                location.href = isEditMode ? '/blogs/read/' + blogId : '/';
-            }, 1500);
-        } else {
-            showToast(json.msg || '发布失败', 'error');
-        }
-    } catch (err) {
-        console.error(err);
-        showToast('发布失败：' + err, 'error');
-        document.getElementById('title').value = rawTitle || '';
-        document.getElementById('content').value = rawContent || '';
-    }
-});
-
-// 对新标签（id==null）逐个调用 POST /tags 创建，返回完整的 ID 列表
-async function resolveAllTagIds() {
-    const ids = [];
-    for (const t of selectedTags) {
+// 收集标签提交数据：已有标签走 tagIds，新标签名走 newTagNames（后端统一创建）
+function buildTagPayload() {
+    var tagIds = [];
+    var newTagNames = [];
+    var seenNewNames = {};
+    selectedTags.forEach(function(t) {
         if (t.id != null) {
-            ids.push(t.id);
-        } else {
-            try {
-                const body = new URLSearchParams({ name: t.name });
-                const res = await fetch('/tags', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body });
-                const json = await res.json();
-                if (json.code === 200 && json.data && json.data.id) {
-                    t.id = json.data.id;
-                    ids.push(t.id);
-                } else {
-                    throw new Error(json.msg || '创建标签失败');
-                }
-            } catch (err) {
-                showToast('创建标签 "' + t.name + '" 失败: ' + err, 'error');
-                throw err;
-            }
+            tagIds.push(t.id);
+            return;
         }
-    }
-    return ids;
+        var name = String(t.name || '').trim();
+        if (!name) return;
+        var key = name.toLowerCase();
+        if (seenNewNames[key]) return;
+        seenNewNames[key] = true;
+        newTagNames.push(name);
+    });
+    return { tagIds: tagIds.join(','), newTagNames: newTagNames.join(',') };
 }
 
-// ---- 封面图片上传与预览（延迟上传：选文件时仅预览，发布时批量上传） ----
-(function() {
-    var coverInput   = document.getElementById('coverImageFile');
-    var coverPreview = document.getElementById('coverPreview');
-    var coverPreviewImg = document.getElementById('coverPreviewImg');
-    var coverPlaceholder = document.getElementById('coverPlaceholder');
-    var coverUrlHidden = document.getElementById('coverImageUrl');
-    var coverRemoveBtn = document.getElementById('coverRemoveBtn');
-    var coverArea    = document.getElementById('coverUploadArea');
+// 绑定标签选择器交互
+function initTagSelector() {
+    initTags();
 
-    if (!coverArea) return;
+    var input = document.getElementById('tagSearchInput');
+    if (input) {
+        // 键入时搜索
+        input.addEventListener('input', function() {
+            clearTimeout(tagSearchTimer);
+            var q = this.value.trim();
+            if (!q) { showAllTagsDropdown(); return; }
+            tagSearchTimer = setTimeout(function() { searchTags(q); }, 150);
+        });
+        // 回车添加
+        input.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleTagInput();
+            }
+        });
+        // 聚焦时展示所有可选标签
+        input.addEventListener('focus', function() {
+            var q = this.value.trim();
+            if (q) { searchTags(q); }
+            else { showAllTagsDropdown(); }
+        });
+    }
+
+    // + 按钮：点击展开所有可选标签
+    var addBtn = document.getElementById('tagAddBtn');
+    if (addBtn) {
+        addBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            var dropdown = document.getElementById('tagSearchDropdown');
+            if (dropdown && dropdown.style.display === 'block') {
+                hideDropdown();
+            } else {
+                showAllTagsDropdown();
+                var searchInput = document.getElementById('tagSearchInput');
+                if (searchInput) searchInput.focus();
+            }
+        });
+    }
+
+    // 下拉框中“创建新标签”的点击
+    var createHint = document.getElementById('tagCreateHint');
+    if (createHint) {
+        createHint.addEventListener('click', function() {
+            if (pendingNewTagName) tryCreateTag(pendingNewTagName);
+        });
+    }
+
+    // 点击外部关闭下拉
+    document.addEventListener('click', function(e) {
+        var block = document.querySelector('.tag-block');
+        if (block && !block.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+}
+
+// ==================== 封面图片（延迟上传：选文件时仅预览，发布时上传） ====================
+function showCoverPreview(url) {
+    var img = document.getElementById('coverPreviewImg');
+    var preview = document.getElementById('coverPreview');
+    var placeholder = document.getElementById('coverPlaceholder');
+    if (img) {
+        if (url) img.src = url;
+        else img.removeAttribute('src');
+    }
+    if (preview) preview.style.display = url ? 'block' : 'none';
+    if (placeholder) placeholder.style.display = url ? 'none' : 'flex';
+}
+
+// 服务端/草稿恢复封面后，统一把预览切到目标 URL（释放旧的 blob URL）
+function replaceCoverPreviewUrl(url) {
+    var img = document.getElementById('coverPreviewImg');
+    if (img && img.src && img.src.indexOf('blob:') === 0) {
+        URL.revokeObjectURL(img.src);
+    }
+    showCoverPreview(url);
+}
+
+function removeCover() {
+    var img = document.getElementById('coverPreviewImg');
+    if (img && img.src && img.src.indexOf('blob:') === 0) {
+        URL.revokeObjectURL(img.src);
+    }
+    _pendingCoverBase64 = null;
+    var urlInput = document.getElementById('coverImageUrl');
+    if (urlInput) urlInput.value = '';
+    showCoverPreview('');
+    onDraftChange();
+}
+
+// 读取封面文件：限 5MB，blob URL 即时预览 + base64 暂存待发布上传
+function handleCoverFile(file) {
+    if (!file) return false;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+        showToast('请选择图片文件', 'warning');
+        return false;
+    }
+    if (file.size > MAX_IMAGE_SIZE) {
+        showToast('封面图片大小不能超过 ' + MAX_IMAGE_MB + 'MB，请压缩后重试', 'error');
+        return false;
+    }
+    var img = document.getElementById('coverPreviewImg');
+    if (img && img.src && img.src.indexOf('blob:') === 0) {
+        URL.revokeObjectURL(img.src);
+    }
+    showCoverPreview(URL.createObjectURL(file));
+    var urlInput = document.getElementById('coverImageUrl');
+    if (urlInput) urlInput.value = '';
+
+    var reader = new FileReader();
+    reader.onload = function(e) {
+        _pendingCoverBase64 = e.target.result;
+        onDraftChange();
+    };
+    reader.onerror = function() {
+        showToast('封面图片读取失败，请重新选择', 'error');
+    };
+    reader.readAsDataURL(file);
+    return true;
+}
+
+function initCoverUpload() {
+    var coverArea = document.getElementById('coverUploadArea');
+    var coverInput = document.getElementById('coverImageFile');
+    var removeBtn = document.getElementById('coverRemoveBtn');
+    var urlInput = document.getElementById('coverImageUrl');
+    if (!coverArea || !coverInput) return;
 
     // 编辑模式下回显已有封面（COS URL）
-    var existingCover = coverUrlHidden.value;
-    if (existingCover && existingCover.trim()) {
-        showCoverPreview(existingCover.trim());
-    }
+    var existingCover = urlInput ? urlInput.value.trim() : '';
+    if (existingCover) showCoverPreview(existingCover);
 
     // 点击区域触发文件选择
     coverArea.addEventListener('click', function() {
@@ -542,179 +684,501 @@ async function resolveAllTagIds() {
 
     // 文件选择后转 base64 暂存（不上传），预览用 blob URL
     coverInput.addEventListener('change', function() {
-        var file = coverInput.files[0];
+        var file = coverInput.files && coverInput.files[0];
         if (!file) return;
-        if (file.size > 15 * 1024 * 1024) {
-            showToast('封面图片大小不能超过 15MB，请压缩后重试', 'error');
-            coverInput.value = '';
-            return;
-        }
-        handleCoverFile(file);
+        if (!handleCoverFile(file)) coverInput.value = '';
     });
 
     // 拖拽上传支持
     coverArea.addEventListener('dragover', function(e) { e.preventDefault(); });
     coverArea.addEventListener('drop', function(e) {
         e.preventDefault();
-        var file = e.dataTransfer.files[0];
-        if (!file || !file.type.startsWith('image/')) return;
-        if (file.size > 15 * 1024 * 1024) {
-            showToast('封面图片大小不能超过 15MB，请压缩后重试', 'error');
-            return;
-        }
-        handleCoverFile(file);
+        var files = e.dataTransfer ? e.dataTransfer.files : null;
+        if (!files || !files.length) return;
+        handleCoverFile(files[0]);
     });
 
     // 移除封面
-    coverRemoveBtn.addEventListener('click', function(e) {
-        e.stopPropagation();
-        _pendingCoverBase64 = null;
-        if (coverPreviewImg.src && coverPreviewImg.src.startsWith('blob:')) {
-            URL.revokeObjectURL(coverPreviewImg.src);
-        }
-        coverUrlHidden.value = '';
-        coverPreviewImg.src = '';
-        coverPreview.style.display = 'none';
-        coverPlaceholder.style.display = 'flex';
-    });
-
-    // 读取 File 为 blob URL 预览 + base64 暂存
-    function handleCoverFile(file) {
-        // 先释放旧 blob URL
-        if (coverPreviewImg.src && coverPreviewImg.src.startsWith('blob:')) {
-            URL.revokeObjectURL(coverPreviewImg.src);
-        }
-        // blob URL 即时预览（无需网络）
-        var blobUrl = URL.createObjectURL(file);
-        showCoverPreview(blobUrl);
-
-        // 异步读 base64，发布时上传
-        var reader = new FileReader();
-        reader.onload = function(e) {
-            _pendingCoverBase64 = e.target.result;
-            // 清空 hidden input（表示封面尚未上传，发布时需处理）
-            coverUrlHidden.value = '';
-        };
-        reader.readAsDataURL(file);
+    if (removeBtn) {
+        removeBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            removeCover();
+        });
     }
+}
 
-    function showCoverPreview(url) {
-        coverPreviewImg.src = url;
-        coverPreview.style.display = 'block';
-        coverPlaceholder.style.display = 'none';
+// ==================== 草稿保存与恢复（localStorage，新稿/编辑稿分 key） ====================
+function getDraftKey() {
+    var blogId = getEditingBlogId();
+    return blogId > 0 ? (DRAFT_KEY_PREFIX + '_edit_' + blogId) : (DRAFT_KEY_PREFIX + '_new');
+}
+
+function collectDraft() {
+    var titleInput = document.getElementById('title');
+    var contentEl = document.getElementById('content');
+    var coverUrlInput = document.getElementById('coverImageUrl');
+    var content = '';
+    if (editor && typeof editor.getMarkdown === 'function') {
+        content = editor.getMarkdown();
+    } else if (contentEl) {
+        content = contentEl.value;
     }
-})();
-
-// ---- 草稿保存与恢复（localStorage 自动恢复） ----
-var DRAFT_KEY = 'blog_draft';
-
-// 保存草稿：标题 + 正文 + 标签 + 封面 base64 → JSON → localStorage
-function saveDraft() {
-    if (!editor || typeof editor.getMarkdown !== 'function') return;
-    var draft = {
-        title: document.getElementById('title').value || '',
-        content: editor.getMarkdown(),
+    return {
+        blogId: getEditingBlogId(),
+        title: titleInput ? titleInput.value : '',
+        content: content,
         tags: selectedTags.map(function(t) { return { id: t.id, name: t.name }; }),
         coverBase64: _pendingCoverBase64 || null,
-        coverUrl: (document.getElementById('coverImageUrl')?.value || ''),
+        coverUrl: coverUrlInput ? coverUrlInput.value : '',
         savedAt: Date.now()
     };
+}
+
+function draftHasContent(draft) {
+    if (!draft) return false;
+    if (draft.title && String(draft.title).trim()) return true;
+    if (draft.content && String(draft.content).trim()) return true;
+    if (draft.tags && draft.tags.length) return true;
+    if (draft.coverBase64 || draft.coverUrl) return true;
+    return false;
+}
+
+function readDraftFromStorage() {
+    var raw = null;
+    var sourceKey = getDraftKey();
     try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-        showToast('草稿已保存', 'success');
+        raw = localStorage.getItem(sourceKey);
     } catch (e) {
-        showToast('草稿保存失败：存储空间不足', 'error');
+        return null;
+    }
+    // 兼容旧版本单一草稿 key（仅新稿模式）
+    if (!raw && getEditingBlogId() === 0) {
+        try {
+            sourceKey = LEGACY_DRAFT_KEY;
+            raw = localStorage.getItem(sourceKey);
+        } catch (e2) {
+            raw = null;
+        }
+    }
+    if (!raw) return null;
+    try {
+        var draft = JSON.parse(raw);
+        if (!draft || typeof draft !== 'object') throw new Error('草稿格式不正确');
+        return draft;
+    } catch (e3) {
+        try { localStorage.removeItem(sourceKey); } catch (e4) { /* 忽略 */ }
+        return null;
+    }
+}
+
+// 保存到 localStorage；返回 ok（完整）/ degraded（去掉封面后保存）/ failed
+function saveDraftToStorage(silent) {
+    var draft = collectDraft();
+    var key = getDraftKey();
+    try {
+        localStorage.setItem(key, JSON.stringify(draft));
+        return 'ok';
+    } catch (e) {
+        // 本地存储空间不足（常见于正文含 base64 大图）：去掉封面 base64 再试一次
+        draft.coverBase64 = null;
+        try {
+            localStorage.setItem(key, JSON.stringify(draft));
+            return 'degraded';
+        } catch (e2) {
+            if (!silent) return 'failed';
+            if (!draftQuotaWarned) {
+                draftQuotaWarned = true;
+                showToast('草稿自动保存失败：正文图片过大超出本地存储，请及时发布或手动备份', 'warning');
+            }
+            return 'failed';
+        }
+    }
+}
+
+// 手动“保存草稿”按钮
+function saveDraftManually() {
+    if (isPublished) return;
+    var result = saveDraftToStorage(false);
+    if (result === 'ok') {
+        draftDirty = false;
+        showToast('草稿已保存', 'success');
+    } else if (result === 'degraded') {
+        draftDirty = false;
+        showToast('草稿已保存（本地空间有限，封面未包含在草稿中）', 'warning');
+    } else {
+        showToast('草稿保存失败：本地存储空间不足，请复制正文后手工备份', 'error');
     }
 }
 
 // 清除草稿（发布成功后调用）
 function clearDraft() {
     try {
-        localStorage.removeItem(DRAFT_KEY);
-    } catch (e) { /* 静默 */ }
+        localStorage.removeItem(getDraftKey());
+        if (getEditingBlogId() === 0) {
+            localStorage.removeItem(LEGACY_DRAFT_KEY);
+        }
+    } catch (e) {
+        // localStorage 不可用时忽略
+    }
 }
 
-// 页面加载时自动恢复草稿（仅新建模式）
-function checkAndRestoreDraft() {
-    // 编辑模式不恢复
-    var hiddenId = document.querySelector('input[name="id"]');
-    var isEditMode = !!(hiddenId && hiddenId.value && hiddenId.value !== '0');
-    if (isEditMode) return;
+// 有修改 → 标记 dirty 并安排节流保存
+function onDraftChange() {
+    if (isApplyingDraft) return;
+    draftDirty = true;
+    scheduleDraftAutoSave();
+}
 
-    var raw;
-    try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) { return; }
-    if (!raw) return;
+function scheduleDraftAutoSave() {
+    if (draftSaveTimer) return; // 节流：5s 窗口内只安排一次
+    draftSaveTimer = setTimeout(function() {
+        draftSaveTimer = null;
+        if (!draftDirty) return;
+        var draft = collectDraft();
+        if (!draftHasContent(draft)) return;
+        if (saveDraftToStorage(true) !== 'failed') {
+            draftDirty = false;
+        }
+    }, DRAFT_SAVE_INTERVAL);
+}
 
-    var draft;
-    try {
-        draft = JSON.parse(raw);
-    } catch (e) {
-        try { localStorage.removeItem(DRAFT_KEY); } catch (e2) {}
+function cancelDraftAutoSave() {
+    if (draftSaveTimer) {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+    }
+    draftDirty = false;
+}
+
+// 监听编辑器 change 事件（编辑器可能晚于页面初始化完成）
+function bindEditorDraftEvents() {
+    if (editor && editor.cm) {
+        editor.cm.on('change', onDraftChange);
         return;
     }
-    if (!draft || !draft.content) return;
+    if (editorDraftBindRetries >= 50) return;
+    editorDraftBindRetries++;
+    setTimeout(bindEditorDraftEvents, 200);
+}
 
-    // 恢复标题
-    if (draft.title) document.getElementById('title').value = draft.title;
-
-    // 恢复正文（等 Editor.md 初始化完成后设置）
-    function restoreContent() {
-        if (draft.content && editor && editor.cm) {
-            editor.cm.setValue(draft.content);
-        } else {
-            setTimeout(restoreContent, 100);
+// 恢复编辑器正文（编辑器未就绪时轮询等待）
+function setEditorContent(markdown, retries) {
+    retries = retries || 0;
+    if (editor && editor.cm) {
+        isApplyingDraft = true;
+        try {
+            editor.cm.setValue(markdown || '');
+        } finally {
+            isApplyingDraft = false;
         }
+        return;
     }
-    setTimeout(restoreContent, 300);
+    if (retries >= 50) return;
+    setTimeout(function() { setEditorContent(markdown, retries + 1); }, 200);
+}
 
-    // 恢复标签
-    if (draft.tags && draft.tags.length > 0) {
-        selectedTags = draft.tags;
-        // 标签渲染需等 DOM ready + allTags 加载
-        var retryTags = 0;
-        function restoreTags() {
-            if (allTags && allTags.length > 0) {
-                renderTagPool();
-                renderSelectedChips();
-            } else if (retryTags < 20) {
-                retryTags++;
-                setTimeout(restoreTags, 100);
-            }
-        }
-        setTimeout(restoreTags, 500);
+function restoreDraftTags(tags) {
+    var restored = [];
+    var seen = {};
+    var skipped = 0;
+
+    (tags || []).forEach(function(t) {
+        if (!t) { skipped++; return; }
+        var name = String(t.name || '').trim();
+        if (!name) { skipped++; return; }
+        if (t.id == null && validateTagName(name)) { skipped++; return; }
+        var key = name.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        restored.push({ id: t.id == null ? null : t.id, name: name });
+    });
+
+    if (restored.length > MAX_TAGS) restored = restored.slice(0, MAX_TAGS);
+    selectedTags = restored;
+    renderTagPool();
+    renderSelectedChips();
+    if (skipped > 0) {
+        showToast('草稿中有 ' + skipped + ' 个标签不合法，已忽略', 'warning');
     }
+}
 
-    // 恢复封面
+function restoreDraftCover(draft) {
+    var urlInput = document.getElementById('coverImageUrl');
+    _pendingCoverBase64 = null;
     if (draft.coverBase64) {
         _pendingCoverBase64 = draft.coverBase64;
-        var img = document.getElementById('coverPreviewImg');
-        var preview = document.getElementById('coverPreview');
-        var placeholder = document.getElementById('coverPlaceholder');
-        var urlHidden = document.getElementById('coverImageUrl');
-        if (img) img.src = draft.coverBase64;
-        if (preview) preview.style.display = 'block';
-        if (placeholder) placeholder.style.display = 'none';
-        if (urlHidden) urlHidden.value = '';
+        if (urlInput) urlInput.value = '';
+        showCoverPreview(draft.coverBase64);
     } else if (draft.coverUrl) {
-        var urlHidden2 = document.getElementById('coverImageUrl');
-        var img2 = document.getElementById('coverPreviewImg');
-        var preview2 = document.getElementById('coverPreview');
-        var placeholder2 = document.getElementById('coverPlaceholder');
-        if (urlHidden2) urlHidden2.value = draft.coverUrl;
-        if (img2) img2.src = draft.coverUrl;
-        if (preview2) preview2.style.display = 'block';
-        if (placeholder2) placeholder2.style.display = 'none';
+        if (urlInput) urlInput.value = draft.coverUrl;
+        showCoverPreview(draft.coverUrl);
+    } else {
+        if (urlInput) urlInput.value = '';
+        showCoverPreview('');
     }
 }
 
-// 绑定"保存草稿"按钮
-function initDraftButton() {
-    var btn = document.getElementById('saveDraftBtn');
-    if (btn) btn.addEventListener('click', saveDraft);
+function applyDraft(draft) {
+    var titleInput = document.getElementById('title');
+    if (titleInput) titleInput.value = draft.title || '';
+    setEditorContent(draft.content || '');
+    restoreDraftTags(draft.tags);
+    restoreDraftCover(draft);
+    draftDirty = false;
+    showToast('草稿已恢复', 'success');
 }
 
-// 页面初始化：草稿支持
-document.addEventListener('DOMContentLoaded', function() {
-    initDraftButton();
-    checkAndRestoreDraft();
-});
+// 打开页面若发现草稿，先询问是否恢复，绝不静默覆盖当前编辑内容
+async function checkAndRestoreDraft() {
+    var draft = readDraftFromStorage();
+    if (!draft || !draftHasContent(draft)) return;
+
+    var timeText = formatDraftTime(draft.savedAt);
+    var message = '检测到本地未发布的草稿' + (timeText ? '（保存于 ' + timeText + '）' : '') + '，是否恢复？';
+
+    var shouldRestore = false;
+    try {
+        if (typeof showConfirmDialog === 'function') {
+            shouldRestore = await showConfirmDialog(message);
+        } else {
+            shouldRestore = window.confirm(message);
+        }
+    } catch (e) {
+        shouldRestore = false;
+    }
+    if (!shouldRestore) return;
+
+    applyDraft(draft);
+}
+
+function initDraft() {
+    // 手动保存草稿按钮
+    var saveBtn = document.getElementById('saveDraftBtn');
+    if (saveBtn) saveBtn.addEventListener('click', saveDraftManually);
+
+    // 标题输入、编辑器内容变化都触发自动保存
+    var titleInput = document.getElementById('title');
+    if (titleInput) titleInput.addEventListener('input', onDraftChange);
+    bindEditorDraftEvents();
+
+    // 离开页面时若有未保存到草稿的修改，提示确认
+    window.addEventListener('beforeunload', function(e) {
+        if (isPublished) return;
+        if (!draftDirty) return;
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+    });
+}
+
+// ==================== 发布博客 ====================
+// 禁用/恢复发布按钮，并切换文案，避免重复提交
+function setPublishButtonBusy(busy) {
+    var btn = document.querySelector('#publishForm button[type="submit"]');
+    if (!btn) return;
+    btn.disabled = busy;
+    var label = btn.querySelector('span');
+    if (!label) return;
+    if (busy) {
+        if (publishBtnOriginalLabel === null) publishBtnOriginalLabel = label.textContent;
+        label.textContent = getEditingBlogId() > 0 ? '保存中...' : '发布中...';
+    } else if (publishBtnOriginalLabel !== null) {
+        label.textContent = publishBtnOriginalLabel;
+        publishBtnOriginalLabel = null;
+    }
+}
+
+// 从失败响应里提取可读错误信息
+async function readErrorMessage(res) {
+    var text = '';
+    try {
+        text = await res.text();
+    } catch (e) {
+        text = '';
+    }
+    if (text) {
+        try {
+            var json = JSON.parse(text);
+            if (json && (json.msg || json.message)) {
+                return String(json.msg || json.message);
+            }
+        } catch (e2) {
+            // 非 JSON 错误响应，按纯文本处理
+        }
+        text = text.replace(/<[^>]*>/g, '').trim();
+        if (text.length > 120) text = text.slice(0, 120) + '...';
+        if (text) return text;
+    }
+    return 'HTTP ' + res.status;
+}
+
+async function handlePublishSubmit(e) {
+    e.preventDefault();
+
+    // FLOW-01：提交锁 + 已成功标记，防止重复提交
+    if (isSubmitting || isPublished) return;
+
+    var isEdit = getEditingBlogId() > 0;
+    var blogId = getEditingBlogId();
+    var formAction = isEdit ? '/blogs/update' : '/blogs/publish';
+
+    var titleInput = document.getElementById('title');
+    var contentEl = document.getElementById('content');
+    var coverEl = document.getElementById('coverImageUrl');
+    var rawTitle = titleInput ? titleInput.value : '';
+    var rawContent = contentEl ? contentEl.value : '';
+
+    // 正文以编辑器 Markdown 为准回填隐藏 textarea
+    if (editor && typeof editor.getMarkdown === 'function') {
+        rawContent = editor.getMarkdown();
+        if (contentEl) contentEl.value = rawContent;
+    }
+
+    // ---- 本地校验：全部通过后才进入提交状态 ----
+    if (rawTitle.length > 255) {
+        showToast('标题不能超过255个字符', 'warning');
+        return;
+    }
+    if (!rawContent.trim()) {
+        showToast('正文不能为空，请先输入内容', 'warning');
+        return;
+    }
+    if (selectedTags.length === 0) {
+        showToast('请至少选择一个标签！', 'warning');
+        return;
+    }
+    if (selectedTags.length > MAX_TAGS) {
+        showToast('标签最多选择' + MAX_TAGS + '个', 'warning');
+        return;
+    }
+
+    // 新标签名逐个校验（草稿恢复的标签也走这里，避免非法名破坏提交格式）
+    var invalidTagReason = '';
+    selectedTags.forEach(function(t) {
+        if (invalidTagReason || t.id != null) return;
+        var name = String(t.name || '').trim();
+        var reason = validateTagName(name);
+        if (reason) invalidTagReason = '标签「' + name + '」不合法：' + reason;
+    });
+    if (invalidTagReason) {
+        showToast(invalidTagReason, 'warning');
+        return;
+    }
+
+    // 封面待上传时预检大小
+    if (_pendingCoverBase64 && estimateBase64Bytes(_pendingCoverBase64) > MAX_IMAGE_SIZE) {
+        showToast('封面图片大小不能超过 ' + MAX_IMAGE_MB + 'MB，请重新选择', 'error');
+        return;
+    }
+
+    // 正文 base64 图片预检大小（与后端 5MB 限制一致）
+    var bodyMatches = collectBase64Images(rawContent);
+    var oversizedCount = bodyMatches.filter(function(m) {
+        return estimateBase64Bytes(m.dataUrl) > MAX_IMAGE_SIZE;
+    }).length;
+    if (oversizedCount > 0) {
+        showToast('有 ' + oversizedCount + ' 张图片大小超过 ' + MAX_IMAGE_MB + 'MB，请压缩或删除后重试', 'error');
+        return;
+    }
+
+    // FLOW-06：已有标签拼 tagIds，新标签名拼 newTagNames，一起随发布/更新请求提交
+    var tagPayload = buildTagPayload();
+    var finalContent = rawContent;
+    var finalCover = coverEl ? coverEl.value : '';
+
+    // FLOW-01：进入提交立即上锁 + 禁用按钮 + 展示全流程遮罩
+    isSubmitting = true;
+    setPublishButtonBusy(true);
+    showPublishOverlay(isEdit ? '正在保存修改...' : '正在发布...');
+
+    try {
+        // 1) 新选择的封面（base64）先上传，失败即中止发布
+        if (_pendingCoverBase64) {
+            showPublishOverlay('正在上传封面...');
+            var coverResult = await uploadSingleBase64(_pendingCoverBase64);
+            if (!coverResult.url) {
+                showToast('封面上传失败：' + (coverResult.error || '未知错误') + '，已中止发布', 'error');
+                return;
+            }
+            finalCover = coverResult.url;
+            _pendingCoverBase64 = null;
+            if (coverEl) coverEl.value = finalCover;
+            replaceCoverPreviewUrl(finalCover);
+        }
+
+        // 2) 正文 base64 图片批量上传，任意一张失败即中止（不再继续发布）
+        if (bodyMatches.length > 0) {
+            showPublishOverlay('正在上传正文图片...');
+            var batchResult = await uploadBase64Batch(bodyMatches, function(current, total) {
+                updatePublishProgress(current, total);
+            });
+            if (batchResult.failed.length > 0) {
+                var firstError = batchResult.failed[0].error ? '（' + batchResult.failed[0].error + '）' : '';
+                showToast('有 ' + batchResult.failed.length + ' 张图片上传失败' + firstError + '，已中止发布，请重试', 'error');
+                return;
+            }
+            finalContent = replaceBase64InMarkdown(rawContent, batchResult.urlMap);
+            if (contentEl) contentEl.value = finalContent;
+        }
+
+        // 3) 一次性提交：内容 + 封面 + 标签（新标签由后端在事务内创建）
+        showPublishOverlay(isEdit ? '正在保存修改...' : '正在提交发布...');
+        var body = new URLSearchParams();
+        body.append('title', rawTitle);
+        body.append('content', finalContent);
+        if (isEdit) body.append('id', String(blogId));
+        body.append('tagIds', tagPayload.tagIds);
+        body.append('newTagNames', tagPayload.newTagNames);
+        body.append('coverImage', finalCover);
+
+        var res = await authFetch(formAction, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body
+        });
+        if (!res.ok) {
+            throw new Error(await readErrorMessage(res));
+        }
+        var json = await res.json();
+
+        // 只有服务端明确返回 code=200 才提示成功、清草稿、跳转
+        if (json && json.code === 200) {
+            isPublished = true;
+            cancelDraftAutoSave();
+            clearDraft();
+            showToast(json.msg || (isEdit ? '更新成功' : '发布成功'), 'success');
+            setTimeout(function() {
+                location.href = isEdit ? ('/blogs/read/' + blogId) : '/';
+            }, 1200);
+        } else {
+            showToast((json && json.msg) || '发布失败，请重试', 'error');
+        }
+    } catch (err) {
+        console.error('发布失败', err);
+        var message = err && err.message ? err.message : String(err || '网络异常');
+        if (message.length > 120) message = message.slice(0, 120) + '...';
+        showToast('发布失败：' + message, 'error');
+    } finally {
+        // 恢复锁、按钮与遮罩；失败时用户可以修改后重试
+        isSubmitting = false;
+        if (!isPublished) setPublishButtonBusy(false);
+        hidePublishOverlay();
+    }
+}
+
+// ==================== 页面初始化 ====================
+function initWriteBlogPage() {
+    initTagSelector();
+    initCoverUpload();
+    initDraft();
+
+    var form = document.getElementById('publishForm');
+    if (form) form.addEventListener('submit', handlePublishSubmit);
+
+    // 打开页面若发现草稿，先询问是否恢复
+    checkAndRestoreDraft().catch(function(err) {
+        console.error('恢复草稿失败', err);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', initWriteBlogPage);

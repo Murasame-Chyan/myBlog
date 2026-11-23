@@ -706,20 +706,67 @@ hr {
     color: var(--text-primary);
     line-height: 1.75;
     font-size: 16px;
+    /* 阅读宽度：正文最长 800px 并水平居中，超宽屏下保持舒适行长 */
+    max-width: 800px;
+    margin: 0 auto;
+    /* 超长 URL / 连续字符串在窄屏下强制换行，避免正文撑出横向滚动条 */
+    overflow-wrap: break-word;
 }
 
+/* 正文段落节奏：相邻段间距 1em（16px） */
 .blog-content p {
-    margin: 0.4em 0;
+    margin: 1em 0;
 }
 
-.blog-content h1, .blog-content h2, .blog-content h3 {
-    margin-top: 1em;
-    margin-bottom: 0.3em;
+/* 标题：明确字号与上下间距；正文 h1（1.6rem）小于页面标题的 h2，避免层级倒挂 */
+.blog-content h1,
+.blog-content h2,
+.blog-content h3,
+.blog-content h4,
+.blog-content h5,
+.blog-content h6 {
+    line-height: 1.4;
+    color: var(--text-primary);
 }
 
-.blog-content h4, .blog-content h5, .blog-content h6 {
-    margin-top: 0.8em;
-    margin-bottom: 0.2em;
+.blog-content h1 {
+    font-size: 1.6rem;
+    margin: 1.4em 0 0.6em;
+}
+
+.blog-content h2 {
+    font-size: 1.35rem;
+    margin: 1.4em 0 0.5em;
+}
+
+.blog-content h3 {
+    font-size: 1.15rem;
+    margin: 1.2em 0 0.45em;
+}
+
+.blog-content h4 {
+    font-size: 1rem;
+    margin: 1.1em 0 0.4em;
+}
+
+.blog-content h5 {
+    font-size: 0.95rem;
+    margin: 1em 0 0.35em;
+}
+
+.blog-content h6 {
+    font-size: 0.9rem;
+    margin: 1em 0 0.35em;
+    color: var(--glass-80);
+}
+
+/* 首尾块去掉多余外边距，避免正文上下出现意外空白 */
+.blog-content > :first-child {
+    margin-top: 0;
+}
+
+.blog-content > :last-child {
+    margin-bottom: 0;
 }
 
 .blog-content img {
@@ -748,6 +795,8 @@ hr {
     height: auto;
     width: auto;
     object-fit: contain;
+    /* 外层 .blog-img-wrapper 已负责与正文的间距，图片自身不再叠加 margin，避免双重 1em */
+    margin: 0;
     border: 1px solid var(--glass-30);
     border-radius: 4px;
     box-shadow: 0 2px 8px var(--black-30);
@@ -786,8 +835,11 @@ hr {
     padding: 1em;
     border-radius: 5px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     border: 1px solid var(--glass-20);
-    margin: 0.5em 0;
+    margin: 1em 0;
+    font-size: 0.875em;
+    line-height: 1.6;
 }
 
 .blog-content code {
@@ -796,20 +848,34 @@ hr {
     border-radius: 3px;
     color: var(--accent);
     font-family: 'Courier New', monospace;
+    font-size: 0.875em;
 }
 
 .blog-content pre code {
     background-color: transparent;
     padding: 0;
     color: var(--text-primary);
+    /* pre 已整体缩小字号，内部代码继承即可，避免二次缩小 */
+    font-size: inherit;
 }
 
 /* 表格样式 */
 .blog-content table {
     border-collapse: collapse;
     width: 100%;
-    margin: 0.5em 0;
+    margin: 1em 0;
     background-color: var(--glass-05);
+}
+
+/* 宽表格在正文内横向滚动（BlogHtmlUtil 会把 table 包进 .table-wrapper） */
+.blog-content .table-wrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 1em 0;
+}
+
+.blog-content .table-wrapper table {
+    margin: 0;
 }
 
 .blog-content th,
@@ -839,9 +905,31 @@ hr {
     text-align: right;
 }
 
-/* 任务列表样式 */
+/* 任务列表样式：CommonMark 不产 class，用 :has 兜底，去掉项目符号 */
+.blog-content ul:has(> li > input[type="checkbox"]) {
+    list-style: none;
+    padding-left: 1.2em;
+}
+
+.blog-content li:has(> input[type="checkbox"]) {
+    list-style: none;
+}
+
+/* 任务列表样式：去掉项目符号，复选框与文字对齐 */
+.blog-content ul.task-list,
+.blog-content .task-list {
+    list-style: none;
+    padding-left: 1.2em;
+}
+
+.blog-content li.task-list-item {
+    list-style: none;
+}
+
 .blog-content input[type="checkbox"] {
     margin-right: 0.5em;
+    vertical-align: -0.1em;
+    accent-color: var(--accent);
 }
 
 /* 删除线样式 */
@@ -850,31 +938,38 @@ hr {
     opacity: 0.7;
 }
 
-/* 引用块样式 */
+/* 引用块样式：加大内边距，装饰引号缩小并让出正文区域 */
 .blog-content blockquote {
     position: relative;
     border-left: 4px solid var(--accent-50);
-    padding: 0.5em 1em;
-    margin: 0.5em 0;
+    border-radius: 0 8px 8px 0;
+    background: var(--glass-04);
+    padding: 1em 1.25em 1em 2.6em;
+    margin: 1.2em 0;
     color: var(--glass-80);
     font-style: italic;
 }
 
 .blog-content blockquote p {
-    margin: 0;
+    margin: 0.5em 0;
 }
 
-.blog-content blockquote p:not(:last-child) {
-    margin-bottom: 0.5em;
+.blog-content blockquote p:first-child {
+    margin-top: 0;
 }
 
-/* 引用块装饰引号 */
+.blog-content blockquote p:last-child {
+    margin-bottom: 0;
+}
+
+/* 装饰引号：原 6em 会压住正文首行，缩小到 2.4em 并放进左侧内边距；
+   右下角引号在长引用里容易遮挡末行文字，移除 */
 .blog-content blockquote::before {
     content: '“';
     position: absolute;
-    top: -0.1em;
-    left: 0.2em;
-    font-size: 6em;
+    top: -0.05em;
+    left: 0.15em;
+    font-size: 2.4em;
     color: var(--accent-30);
     font-family: Georgia, serif;
     line-height: 1;
@@ -882,15 +977,7 @@ hr {
 }
 
 .blog-content blockquote::after {
-    content: '”';
-    position: absolute;
-    bottom: -0.5em;
-    right: 0.2em;
-    font-size: 6em;
-    color: var(--accent-30);
-    font-family: Georgia, serif;
-    line-height: 1;
-    pointer-events: none;
+    content: none;
 }
 
 /* 水平线样式 */
@@ -898,6 +985,37 @@ hr {
     border: none;
     border-top: 2px solid var(--glass-30);
     margin: 1.5em 0;
+}
+
+/* 正文链接：使用主题天蓝色，悬浮时加深并显示下划线 */
+.blog-content a {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid var(--accent-30);
+    transition: color 0.2s, border-color 0.2s;
+}
+
+.blog-content a:hover {
+    color: var(--accent-dark);
+    border-bottom-color: var(--accent);
+}
+
+/* 阅读页正文限宽后，标题/meta/作者/标签/封面也限宽居中，避免与正文左边缘不齐 */
+#textTitle,
+.blog-meta-row,
+.author-detail-row,
+.blog-tags-row,
+.blog-cover-card {
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* 超长块级公式在正文内横向滚动，避免撑破 800px 阅读区 */
+.blog-content .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.25em 0;
 }
 
 /* 列表样式 */
@@ -908,8 +1026,8 @@ hr {
 }
 
 .blog-content li {
-    line-height: 1.45;
-    margin: 0;
+    line-height: 1.7;
+    margin: 0.25em 0;
 }
 
 /* 脚注样式 */

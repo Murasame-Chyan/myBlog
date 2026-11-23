@@ -400,12 +400,14 @@
             </button>
             <div class="creator-dropdown-menu">
               <!-- 主功能区 -->
+              <th:block th:if="${currentUser != null}">
               <a th:href="@{/blogs/write}" class="dropdown-item">
                 <i class="bi bi-pencil"></i> 写博客
               </a>
               <a th:href="@{/creator/analytics}" class="dropdown-item">
                 <i class="bi bi-graph-up"></i> 数据分析
               </a>
+              </th:block>
 
               <div class="dropdown-divider"></div>
 
