@@ -100,7 +100,8 @@ function initEditor() {
     // 6 秒内未完成初始化则降级，保证正文仍可编辑
     editorInitTimer = setTimeout(function() {
         editorInitTimer = null;
-        if (!editor || !editor.cm) {
+        // 注意：editor.cm 已创建但 editor.md 的 onload（loadedDisplay）迟迟不触发时（依赖模块加载卡住/被缓存旧脚本影响），也要降级
+        if (!editor || !editor.cm || !editor.state || editor.state.loaded !== true) {
             showEditorFallback();
         }
     }, EDITOR_INIT_TIMEOUT);
