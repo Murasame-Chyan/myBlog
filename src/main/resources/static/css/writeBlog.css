@@ -74,6 +74,7 @@
 
 /* ---------- 标题：大号无边框输入 ---------- */
 .wb-title-row {
+    position: relative;
     margin-bottom: 0.35rem;
 }
 
@@ -126,6 +127,131 @@
 .wb-title-hint i {
     margin-right: 0.25rem;
     color: var(--meta-icon);
+}
+
+/* 标题提示行右侧：草稿状态 + 自研表情按钮 */
+.wb-hint-tail {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.wb-emoji-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid var(--glass-15);
+    border-radius: 999px;
+    background: var(--glass-04);
+    color: var(--meta-color);
+    font-family: inherit;
+    font-size: 0.76rem;
+    line-height: 1.6;
+    cursor: pointer;
+    transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.wb-emoji-btn:hover,
+.wb-emoji-btn.is-active {
+    color: var(--accent);
+    background: var(--accent-08);
+    border-color: var(--accent-30);
+}
+
+.wb-emoji-btn:focus-visible {
+    outline: 2px solid var(--accent-60);
+    outline-offset: 2px;
+}
+
+/* 自研表情面板：跟随主题，绝对定位在标题行下方，不依赖外部资源 */
+.wb-emoji-panel {
+    position: absolute;
+    top: calc(100% - 0.15rem);
+    right: 0;
+    z-index: 1300;
+    width: min(372px, calc(100vw - 2.5rem));
+    max-height: 292px;
+    display: flex;
+    flex-direction: column;
+    padding: 0.7rem 0.75rem 0.75rem;
+    border: 1px solid var(--glass-15);
+    border-radius: 14px;
+    background: var(--dropdown-bg);
+    backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    box-shadow: 0 16px 40px var(--black-50), 0 2px 8px var(--black-20);
+}
+
+.wb-emoji-panel[hidden] {
+    display: none;
+}
+
+.wb-emoji-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0 0.15rem 0.55rem;
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.wb-emoji-panel-head i {
+    margin-right: 0.3rem;
+    color: var(--accent);
+}
+
+.wb-emoji-panel-tip {
+    color: var(--text-disabled);
+    font-size: 0.68rem;
+    font-weight: 400;
+}
+
+.wb-emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 0.3rem;
+    overflow-y: auto;
+    padding: 0.1rem;
+    scrollbar-width: thin;
+}
+
+.wb-emoji-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 1.28rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.wb-emoji-item img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+    display: block;
+}
+
+.wb-emoji-item:hover {
+    background: var(--accent-12);
+    border-color: var(--accent-30);
+    transform: translateY(-1px);
+}
+
+.wb-emoji-item:focus-visible {
+    outline: 2px solid var(--accent-60);
+    outline-offset: 1px;
 }
 
 .wb-draft-status {
@@ -249,8 +375,8 @@
     z-index: 9999;
 }
 
-/* CodeMirror 编辑区 */
-#editormd.editormd .CodeMirror {
+/* CodeMirror 编辑区（只作用于 #editormd 的直接子 CodeMirror，避免影响弹窗内部的小编辑器） */
+#editormd.editormd > .CodeMirror {
     margin-top: 41px !important;
     height: calc(100% - 41px) !important;
     background: transparent !important;
@@ -261,17 +387,17 @@
     line-height: 1.9 !important;
 }
 
-#editormd.editormd .CodeMirror-scroll {
+#editormd.editormd > .CodeMirror .CodeMirror-scroll {
     min-height: 360px;
 }
 
-#editormd.editormd .CodeMirror pre {
+#editormd.editormd > .CodeMirror pre {
     font-size: inherit !important;
     line-height: inherit;
     padding: 0 4px;
 }
 
-/* CodeMirror 的隐藏输入 textarea 默认白底，透明主题下必须一起去掉 */
+/* CodeMirror 的隐藏输入 textarea 默认白底，透明主题与弹窗内编辑器都要去掉 */
 #editormd.editormd .CodeMirror textarea {
     background: transparent !important;
     border: 0 !important;
@@ -279,40 +405,101 @@
     box-shadow: none !important;
 }
 
-#editormd.editormd .CodeMirror-gutters {
+#editormd.editormd > .CodeMirror .CodeMirror-gutters {
     background: transparent !important;
     border-right: 0 !important;
 }
 
-#editormd.editormd .CodeMirror-linenumber {
+#editormd.editormd > .CodeMirror .CodeMirror-linenumber {
     color: var(--glass-20);
 }
 
-#editormd.editormd .CodeMirror-cursor {
+#editormd.editormd > .CodeMirror .CodeMirror-cursor {
     border-left: 2px solid var(--accent) !important;
 }
 
-#editormd.editormd .CodeMirror-selected,
-#editormd.editormd .CodeMirror-focused .CodeMirror-selected {
+#editormd.editormd > .CodeMirror .CodeMirror-selected,
+#editormd.editormd > .CodeMirror.CodeMirror-focused .CodeMirror-selected {
     background: var(--accent-15) !important;
 }
 
-#editormd.editormd .CodeMirror-placeholder {
+#editormd.editormd > .CodeMirror .CodeMirror-placeholder {
     color: var(--text-disabled) !important;
     opacity: 0.85;
 }
 
-#editormd.editormd .cm-matchhighlight {
+#editormd.editormd > .CodeMirror .cm-matchhighlight {
     background-color: var(--accent-20);
 }
 
 /* CodeMirror 当前行背景（默认是亮蓝色，深色主题下会变成刺眼白条） */
-#editormd.editormd .CodeMirror-activeline-background {
+#editormd.editormd > .CodeMirror .CodeMirror-activeline-background {
     background: var(--accent-06) !important;
 }
 
-#editormd.editormd .CodeMirror-activeline-gutter {
+#editormd.editormd > .CodeMirror .CodeMirror-activeline-gutter {
     background: transparent !important;
+}
+
+/* 代码块弹窗内的 CodeMirror：清掉 editor.md 默认的 margin-top:35px / 白底，避免弹窗内部溢出 */
+.editormd-dialog .CodeMirror {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    float: none !important;
+    border: 1px solid var(--glass-20) !important;
+    border-right: 1px solid var(--glass-20) !important;
+    border-radius: 8px;
+    background: var(--glass-05) !important;
+    color: var(--text-primary) !important;
+    font-size: 13px !important;
+    line-height: 1.6 !important;
+}
+
+.editormd-dialog .CodeMirror-gutters {
+    background: transparent !important;
+    border-right: 1px solid var(--glass-10) !important;
+}
+
+.editormd-dialog .CodeMirror-linenumber {
+    color: var(--glass-20);
+}
+
+.editormd-dialog .CodeMirror-cursor {
+    border-left: 2px solid var(--accent) !important;
+}
+
+.editormd-dialog .CodeMirror-selected,
+.editormd-dialog .CodeMirror-focused .CodeMirror-selected {
+    background: var(--accent-15) !important;
+}
+
+.editormd-dialog .CodeMirror pre {
+    font-size: 13px !important;
+    line-height: 1.6 !important;
+}
+
+.editormd-dialog .CodeMirror-activeline-background {
+    background: var(--accent-06) !important;
+}
+
+.editormd-dialog .CodeMirror-placeholder {
+    color: var(--text-disabled) !important;
+}
+
+/* 预览内联公式（$...$ 由 writeBlog.js 使用本地 KaTeX 渲染） */
+#editormd.editormd .editormd-preview-container .wb-inline-math {
+    display: inline-block;
+    vertical-align: baseline;
+}
+
+#editormd.editormd .editormd-preview-container .wb-inline-math .katex {
+    font-size: 1.15em;
+}
+
+#editormd.editormd .editormd-preview-container .katex-display {
+    margin: 1em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
 }
 
 /* 预览模式 */
@@ -937,6 +1124,39 @@
     border: 1px solid var(--glass-15) !important;
     border-radius: 14px !important;
     box-shadow: 0 18px 48px var(--black-50) !important;
+    /* 插件会把宽高写成内联样式，这里强制随视口收缩，避免 1280x720/1366x768 下越界 */
+    max-width: calc(100vw - 32px) !important;
+    max-height: calc(100vh - 32px) !important;
+    overflow: hidden !important;
+}
+
+/* 弹窗内容区可滚动：内容高度同时受视口与弹窗自身高度限制 */
+.editormd-dialog-container {
+    max-height: min(calc(100vh - 78px), calc(100% - 46px)) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+}
+
+/* 代码块/预格式文本弹窗的原生 textarea 在 CodeMirror 接管前也不要撑破弹窗 */
+.editormd-code-block-dialog textarea,
+.editormd-preformatted-text-dialog textarea {
+    max-height: calc(100vh - 280px) !important;
+}
+
+/* 代码块弹窗工具栏的 select 主题化 */
+.editormd-code-toolbar {
+    color: var(--meta-color);
+    font-size: 0.82rem;
+}
+
+.editormd-code-toolbar select {
+    margin-left: 0.35rem;
+    padding: 0.3rem 0.55rem;
+    color: var(--text-primary);
+    background: var(--glass-05);
+    border: 1px solid var(--glass-20);
+    border-radius: 6px;
+    font-family: inherit;
 }
 
 .editormd-dialog-header {
@@ -1104,6 +1324,16 @@
 
     .wb-title-hint {
         font-size: 0.72rem;
+    }
+
+    .wb-hint-tail {
+        justify-content: flex-start;
+    }
+
+    .wb-emoji-panel {
+        right: 0;
+        width: min(340px, calc(100vw - 2.2rem));
+        max-height: 268px;
     }
 
     .wb-more-desc {

@@ -1,5 +1,12 @@
 // 0. 初始化 Editor.md 编辑器（本地静态资源；失败时降级为纯文本 textarea）
 let editor;
+// KaTeX 本地化：必须在 editormd 初始化前覆盖静态 URL（editor.md 的 loadKaTeX 会自动拼 .css/.js）
+if (typeof editormd === 'function') {
+    editormd.katexURL = {
+        css: '/vendor/katex/katex.min',
+        js: '/vendor/katex/katex.min'
+    };
+}
 var EDITOR_INIT_TIMEOUT = 6000;   // 编辑器初始化超时（毫秒），超时降级
 var editorFallbackActive = false;
 var editorInitTimer = null;
@@ -89,6 +96,22 @@ function onEditorReady() {
     // 拦截剪贴板二进制图片粘贴（微信截图/Win+Shift+S/QQ/本地文件）
     // 读图片二进制 → base64 → 插入编辑器（延迟到发布时统一上传 COS）
     initClipboardImagePaste();
+
+    // 弹窗插件预加载 + 600ms 防抖 + 弹窗防溢出守卫（首次点开不再卡顿/不重复弹窗）
+    try {
+        preloadEditorDialogs();
+        initEditorDialogGuards();
+    } catch (e) {
+        console.error('编辑器弹窗增强初始化失败', e);
+    }
+
+    // KaTeX 本地预加载 + 预览内联 $...$ 公式渲染（$$...$$ 由 editor.md 原生处理）
+    try {
+        preloadKaTeX();
+        initInlineMathObserver();
+    } catch (e) {
+        console.error('KaTeX 初始化失败', e);
+    }
 }
 
 function initEditor() {
@@ -124,22 +147,24 @@ function initEditor() {
             imageUpload: true,
             imageFormats: ["jpg", "jpeg", "gif", "png", "webp"],
             imageUploadURL: "/api/upload/image",
+            // 固定插件目录，便于预加载路径与 executePlugin 内部缓存 key 完全一致
+            pluginPath: "/vendor/editor.md/plugins/",
             toolbarIcons: function() {
-                // 修正 editormd 1.5.0 不识别的图标键：strikethrough→del、search-replace→search
+                // 修正 editormd 1.5.0 不识别的图标键：strikethrough→del
+                // 去掉实测不可用的原生 emoji / search / html-entities（表情改用页面内自研 Unicode 面板）
                 return ["undo", "redo", "|",
                         "bold", "del", "italic", "|",
                         "h1", "h2", "h3", "h4", "h5", "h6", "|",
                         "quote", "list-ul", "list-ol", "hr", "|",
                         "table", "link", "image", "code", "code-block", "|",
-                        "emoji", "|",
-                        "search", "html-entities", "help", "|",
+                        "help", "|",
                         "watch", "preview", "fullscreen"];
             },
-            emoji: true,
             tex: true,
-            // 关闭 flow/sequence 图表方言：不再加载 raphael/flowchart/sequence/underscore，
-            // 预览也不会渲染这两个语法块（保留 emoji/tex）
-            searchReplace: true,
+            // 关闭 flow/sequence 图表方言：不加载 raphael/flowchart/sequence/underscore；
+            // searchReplace 必须显式 false（editor.md 默认 true，会加载 CodeMirror 搜索弹窗资源）；
+            // emoji 默认即 false，不传；保留 tex/help。
+            searchReplace: false,
             codeFold: true,
             onload: function() {
                 onEditorReady();
@@ -159,6 +184,506 @@ if (typeof $ === 'function') {
 } else {
     document.addEventListener('DOMContentLoaded', function() {
         showEditorFallback();
+    });
+}
+
+// ==================== 编辑器弹窗增强：预加载 / 防抖 / 防溢出 ====================
+// editor.md 的弹窗插件是按需加载的，第一次点击会明显卡顿；编辑器就绪后先预加载常用弹窗。
+var EDITOR_DIALOG_PLUGINS = [
+    { method: 'tableDialog', path: 'table-dialog/table-dialog' },
+    { method: 'linkDialog', path: 'link-dialog/link-dialog' },
+    { method: 'imageDialog', path: 'image-dialog/image-dialog' },
+    { method: 'codeBlockDialog', path: 'code-block-dialog/code-block-dialog' },
+    { method: 'helpDialog', path: 'help-dialog/help-dialog' }
+];
+var DIALOG_CLICK_THROTTLE = 600;   // 同一个弹窗按钮 600ms 内重复点击直接忽略
+var DIALOG_ACTIONS = ['table', 'link', 'image', 'code-block', 'help'];
+var lastDialogActionAt = {};
+var dialogsPreloaded = false;
+var dialogGuardsReady = false;
+var dialogClampTimer = null;
+var dialogClampRunning = false;
+
+// 预加载弹窗插件；路径必须与 editor.md executePlugin 内部缓存的 key 完全一致
+function preloadEditorDialogs() {
+    if (dialogsPreloaded) return;
+    if (typeof editormd === 'undefined' || typeof editormd.loadPlugin !== 'function') return;
+    dialogsPreloaded = true;
+    if (!editormd.loadPlugins) editormd.loadPlugins = {};
+    var pluginBase = (editor && editor.settings && editor.settings.pluginPath) || '/vendor/editor.md/plugins/';
+    EDITOR_DIALOG_PLUGINS.forEach(function (item) {
+        var fullPath = pluginBase + item.path;
+        try {
+            editormd.loadPlugin(fullPath, function () {
+                if (editor && typeof editor[item.method] === 'function') {
+                    editormd.loadPlugins[item.method] = editor[item.method];
+                }
+            });
+        } catch (e) {
+            console.error('弹窗插件预加载失败：' + item.path, e);
+        }
+    });
+}
+
+// 找到已存在（含隐藏）的链接弹窗：link-dialog 插件没有给 createDialog 传 name，
+// 每次点击都会新建实例；这里复用第一个实例，避免同类弹窗叠加/隐藏实例累积。
+function findExistingLinkDialog() {
+    var dialogs = document.querySelectorAll('#editormd .editormd-dialog');
+    for (var i = 0; i < dialogs.length; i++) {
+        if (dialogs[i].querySelector('[data-url]')) return dialogs[i];
+    }
+    return null;
+}
+
+// 复用已有链接弹窗：重置输入并显示（替代插件自己的“找不到就新建”分支）
+function reuseLinkDialog(dialog) {
+    var urlInput = dialog.querySelector('[data-url]');
+    var titleInput = dialog.querySelector('[data-title]');
+    if (urlInput) urlInput.value = 'http://';
+    if (titleInput) titleInput.value = (editor && editor.cm ? editor.cm.getSelection() : '');
+    if (typeof dialog.lockScreen === 'function') dialog.lockScreen(true);
+    if (typeof dialog.showMask === 'function') dialog.showMask();
+    dialog.style.display = 'block';
+    if (typeof dialog.show === 'function') dialog.show();
+}
+
+// 工具栏弹窗按钮 600ms 防抖（capture 阶段拦截，先于 editor.md 自己的点击处理）
+function initEditorDialogGuards() {
+    if (dialogGuardsReady) return;
+    dialogGuardsReady = true;
+    document.addEventListener('click', function (e) {
+        var link = e.target && e.target.closest ? e.target.closest('#editormd .editormd-toolbar a') : null;
+        if (!link) return;
+        var icon = link.querySelector('i[name]');
+        if (!icon) return;
+        var action = icon.getAttribute('name');
+        if (DIALOG_ACTIONS.indexOf(action) === -1) return;
+        var now = Date.now();
+        if (lastDialogActionAt[action] && now - lastDialogActionAt[action] < DIALOG_CLICK_THROTTLE) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        // editor.md 的 link-dialog 插件没有给 createDialog 传 name，重复点击会新建实例；
+        // 这里复用已有链接弹窗，保证同类弹窗始终只有一个。其它插件内部会复用，无需处理。
+        if (action === 'link') {
+            var existingLinkDialog = findExistingLinkDialog();
+            if (existingLinkDialog) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                reuseLinkDialog(existingLinkDialog);
+                lastDialogActionAt[action] = now;
+                scheduleDialogClamp();
+                return;
+            }
+        }
+        lastDialogActionAt[action] = now;
+        scheduleDialogClamp();
+    }, true);
+
+    initDialogViewportObserver();
+    window.addEventListener('resize', function () {
+        resetDialogViewportPosition();
+        scheduleDialogClamp();
+    });
+}
+
+// 窗口尺寸变化后让弹窗重新按视口居中（清掉居中标记，clamp 会重新计算）
+function resetDialogViewportPosition() {
+    var dialogs = document.querySelectorAll('#editormd .editormd-dialog');
+    for (var i = 0; i < dialogs.length; i++) {
+        dialogs[i].removeAttribute('data-wb-positioned');
+    }
+}
+
+function scheduleDialogClamp() {
+    if (dialogClampTimer) return;
+    dialogClampTimer = setTimeout(function () {
+        dialogClampTimer = null;
+        clampEditorDialogs();
+    }, 60);
+}
+
+// 找到 fixed 元素的包含块（卡片上的 backdrop-filter 会让 fixed 相对卡片定位，而不是视口）
+function getDialogContainingBlock(el) {
+    var node = el.parentElement;
+    while (node && node !== document.documentElement) {
+        var cs = getComputedStyle(node);
+        if ((cs.transform && cs.transform !== 'none') ||
+            (cs.filter && cs.filter !== 'none') ||
+            (cs.backdropFilter && cs.backdropFilter !== 'none') ||
+            (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== 'none') ||
+            (cs.perspective && cs.perspective !== 'none') ||
+            (cs.contain && cs.contain !== 'none')) {
+            return node;
+        }
+        node = node.parentElement;
+    }
+    return null;
+}
+
+// 把 fixed 定位的 editor.md 弹窗限制在视口内（四周至少 16px），首次打开按视口居中，不影响原有拖动
+function clampEditorDialogs() {
+    if (dialogClampRunning) return;
+    var dialogs = document.querySelectorAll('#editormd .editormd-dialog');
+    if (!dialogs.length) return;
+    var margin = 16;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    dialogClampRunning = true;
+    try {
+        for (var i = 0; i < dialogs.length; i++) {
+            var dialog = dialogs[i];
+            if (dialog.style.display === 'none') continue;
+            var rect = dialog.getBoundingClientRect();
+            if (!rect.width || !rect.height) continue;
+
+            var containingBlock = getDialogContainingBlock(dialog);
+            var originLeft = 0;
+            var originTop = 0;
+            if (containingBlock) {
+                var cbRect = containingBlock.getBoundingClientRect();
+                originLeft = cbRect.left + (containingBlock.clientLeft || 0);
+                originTop = cbRect.top + (containingBlock.clientTop || 0);
+            }
+
+            var targetLeft = rect.left;
+            var targetTop = rect.top;
+            if (!dialog.getAttribute('data-wb-positioned')) {
+                // 首次出现（或窗口 resize 后）按视口居中
+                targetLeft = (vw - rect.width) / 2;
+                targetTop = (vh - rect.height) / 2;
+                dialog.setAttribute('data-wb-positioned', '1');
+            }
+
+            var maxLeft = Math.max(margin, vw - margin - rect.width);
+            var maxTop = Math.max(margin, vh - margin - rect.height);
+            targetLeft = Math.min(Math.max(targetLeft, margin), maxLeft);
+            targetTop = Math.min(Math.max(targetTop, margin), maxTop);
+
+            var styleLeft = targetLeft - originLeft;
+            var styleTop = targetTop - originTop;
+            if (Math.abs(rect.left - targetLeft) > 0.5) dialog.style.left = Math.round(styleLeft) + 'px';
+            if (Math.abs(rect.top - targetTop) > 0.5) dialog.style.top = Math.round(styleTop) + 'px';
+        }
+    } finally {
+        dialogClampRunning = false;
+    }
+}
+
+// 监听弹窗创建/显示/拖动（只关心 .editormd-dialog 相关的 DOM 变化，避免 CodeMirror 高频 mutation 拖慢页面）
+function initDialogViewportObserver() {
+    var root = document.getElementById('editormd');
+    if (!root) return;
+    if (window.MutationObserver) {
+        var observer = new MutationObserver(function (records) {
+            for (var i = 0; i < records.length; i++) {
+                var target = records[i].target;
+                if (target && target.closest && target.closest('.editormd-dialog')) {
+                    scheduleDialogClamp();
+                    return;
+                }
+                var added = records[i].addedNodes;
+                for (var j = 0; added && j < added.length; j++) {
+                    var node = added[j];
+                    if (node.nodeType !== 1) continue;
+                    if ((node.classList && node.classList.contains('editormd-dialog')) ||
+                        (node.querySelector && node.querySelector('.editormd-dialog'))) {
+                        scheduleDialogClamp();
+                        return;
+                    }
+                }
+            }
+        });
+        observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+    }
+    scheduleDialogClamp();
+}
+
+// ==================== KaTeX 本地化 + 预览内联公式渲染 ====================
+// editor.md 只原生处理 $$...$$（会渲染成 .editormd-tex），这里补充 $...$ 行内公式；
+// 所有 KaTeX 资源均来自 /vendor/katex/（无 cdnjs 请求）。
+var KATEX_BASE = '/vendor/katex/katex.min';
+var katexPreloadState = 0;   // 0 未加载 / 1 加载中 / 2 已就绪
+var katexWaiters = [];
+var inlineMathObserver = null;
+var inlineMathTimer = null;
+var inlineMathRunning = false;
+// 行内公式：起始 $ 后不能是空白、结束 $ 前不能是空白，避免把普通美元金额误判成公式
+var INLINE_MATH_RE = /\$(?=\S)([^$\n]*?\S)\$/g;
+
+function preloadKaTeX() {
+    if (window.katex && typeof window.katex.render === 'function') {
+        markKaTeXReady();
+        return;
+    }
+    if (katexPreloadState === 1) return;
+    if (typeof editormd === 'undefined' || typeof editormd.loadScript !== 'function') return;
+    katexPreloadState = 1;
+    editormd.loadCSS(KATEX_BASE);
+    editormd.loadScript(KATEX_BASE, function () {
+        katexPreloadState = 2;
+        markKaTeXReady();
+    });
+}
+
+function markKaTeXReady() {
+    katexPreloadState = 2;
+    if (window.katex && typeof window.katex.render === 'function' && typeof editormd !== 'undefined') {
+        editormd.$katex = window.katex;
+        // 标记已加载，editor.md 渲染 $$ 公式时不再走它自带的 CDN loadKaTeX
+        editormd.kaTeXLoaded = true;
+    }
+    var waiters = katexWaiters;
+    katexWaiters = [];
+    waiters.forEach(function (fn) {
+        try { fn(); } catch (e) { /* 单个等待者失败不影响其它 */ }
+    });
+}
+
+function ensureKaTeX(callback) {
+    var done = false;
+    var once = function () {
+        if (done) return;
+        done = true;
+        callback();
+    };
+    if (window.katex && typeof window.katex.render === 'function') {
+        once();
+        return;
+    }
+    katexWaiters.push(once);
+    preloadKaTeX();
+    var retries = 0;
+    (function wait() {
+        if (window.katex && typeof window.katex.render === 'function') {
+            once();
+            return;
+        }
+        if (retries++ >= 50) return;   // 最多等 5s，避免无限轮询
+        setTimeout(wait, 100);
+    })();
+}
+
+function getPreviewDom() {
+    if (!editor || !editor.previewContainer) return null;
+    return editor.previewContainer[0] || null;
+}
+
+function scheduleInlineMathRender() {
+    if (editorFallbackActive) return;
+    if (inlineMathTimer) return;
+    inlineMathTimer = setTimeout(function () {
+        inlineMathTimer = null;
+        renderInlineMathInPreview();
+    }, 80);
+}
+
+function renderInlineMathInPreview() {
+    if (inlineMathRunning || editorFallbackActive) return;
+    var container = getPreviewDom();
+    if (!container) return;
+    ensureKaTeX(function () {
+        if (!window.katex || typeof window.katex.render !== 'function' || !container) return;
+        inlineMathRunning = true;
+        try {
+            var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+                acceptNode: function (node) {
+                    if (!node.nodeValue || node.nodeValue.indexOf('$') === -1) return NodeFilter.FILTER_REJECT;
+                    var parent = node.parentElement;
+                    if (!parent) return NodeFilter.FILTER_REJECT;
+                    if (parent.closest('code, pre, .katex, .editormd-tex, script, style, textarea, .markdown-toc, .wb-inline-math')) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    return NodeFilter.FILTER_ACCEPT;
+                }
+            });
+            var textNodes = [];
+            var node;
+            while ((node = walker.nextNode())) textNodes.push(node);
+            textNodes.forEach(function (textNode) {
+                renderInlineMathTextNode(textNode);
+            });
+        } finally {
+            inlineMathRunning = false;
+        }
+    });
+}
+
+// 把单个文本节点里的 $...$ 替换为 KaTeX 渲染结果
+function renderInlineMathTextNode(node) {
+    var text = node.nodeValue;
+    if (!text || text.indexOf('$') === -1) return;
+    INLINE_MATH_RE.lastIndex = 0;
+    if (!INLINE_MATH_RE.test(text)) return;
+    INLINE_MATH_RE.lastIndex = 0;
+    var frag = document.createDocumentFragment();
+    var lastIndex = 0;
+    var match;
+    while ((match = INLINE_MATH_RE.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+            frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+        var mathSpan = document.createElement('span');
+        mathSpan.className = 'wb-inline-math';
+        try {
+            window.katex.render(match[1], mathSpan, { throwOnError: false, displayMode: false, strict: false });
+        } catch (e) {
+            mathSpan.textContent = match[0];
+        }
+        frag.appendChild(mathSpan);
+        lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+        frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+    if (node.parentNode) node.parentNode.replaceChild(frag, node);
+}
+
+function initInlineMathObserver() {
+    var container = getPreviewDom();
+    if (!container) return;
+    if (inlineMathObserver) inlineMathObserver.disconnect();
+    if (window.MutationObserver) {
+        inlineMathObserver = new MutationObserver(function () {
+            if (inlineMathRunning) return;
+            scheduleInlineMathRender();
+        });
+        inlineMathObserver.observe(container, { childList: true, subtree: true, characterData: true });
+    }
+    scheduleInlineMathRender();
+}
+
+// ==================== 自研 Unicode 表情面板（无外部 CDN） ====================
+// 数据结构：{ char: Unicode 字符, code: 码点/自定义标识, img: null|图片URL }
+// 以后扩展自定义表情图片：加入数组并填 img（如 '/images/emoji/custom-1.png'）即可，面板优先渲染图片。
+var WB_EMOJI_LIST = [
+    { char: '😀', code: '1F600', img: null }, { char: '😄', code: '1F604', img: null },
+    { char: '😁', code: '1F601', img: null }, { char: '😂', code: '1F602', img: null },
+    { char: '🤣', code: '1F923', img: null }, { char: '😊', code: '1F60A', img: null },
+    { char: '😍', code: '1F60D', img: null }, { char: '😘', code: '1F618', img: null },
+    { char: '😎', code: '1F60E', img: null }, { char: '🤔', code: '1F914', img: null },
+    { char: '😅', code: '1F605', img: null }, { char: '😭', code: '1F62D', img: null },
+    { char: '😡', code: '1F621', img: null }, { char: '🥳', code: '1F973', img: null },
+    { char: '😴', code: '1F634', img: null }, { char: '🤯', code: '1F92F', img: null },
+    { char: '🙃', code: '1F643', img: null }, { char: '😇', code: '1F607', img: null },
+    { char: '👍', code: '1F44D', img: null }, { char: '👎', code: '1F44E', img: null },
+    { char: '👏', code: '1F44F', img: null }, { char: '🙏', code: '1F64F', img: null },
+    { char: '💪', code: '1F4AA', img: null }, { char: '🤝', code: '1F91D', img: null },
+    { char: '✌️', code: '270C', img: null }, { char: '👌', code: '1F44C', img: null },
+    { char: '🤞', code: '1F91E', img: null }, { char: '🙌', code: '1F64C', img: null },
+    { char: '❤️', code: '2764', img: null }, { char: '💔', code: '1F494', img: null },
+    { char: '💯', code: '1F4AF', img: null }, { char: '🔥', code: '1F525', img: null },
+    { char: '✨', code: '2728', img: null }, { char: '🎉', code: '1F389', img: null },
+    { char: '🎊', code: '1F38A', img: null }, { char: '⭐', code: '2B50', img: null },
+    { char: '🌟', code: '1F31F', img: null }, { char: '⚡', code: '26A1', img: null },
+    { char: '🚀', code: '1F680', img: null }, { char: '💡', code: '1F4A1', img: null },
+    { char: '📌', code: '1F4CC', img: null }, { char: '📝', code: '1F4DD', img: null },
+    { char: '💻', code: '1F4BB', img: null }, { char: '📱', code: '1F4F1', img: null },
+    { char: '🛠️', code: '1F6E0', img: null }, { char: '🔧', code: '1F527', img: null },
+    { char: '⚙️', code: '2699', img: null }, { char: '🔍', code: '1F50D', img: null },
+    { char: '✅', code: '2705', img: null }, { char: '❌', code: '274C', img: null },
+    { char: '⚠️', code: '26A0', img: null }, { char: '❓', code: '2753', img: null },
+    { char: '❗', code: '2757', img: null }, { char: '💬', code: '1F4AC', img: null },
+    { char: '📢', code: '1F4E2', img: null }, { char: '🎯', code: '1F3AF', img: null },
+    { char: '🏆', code: '1F3C6', img: null }, { char: '🥇', code: '1F947', img: null },
+    { char: '☕', code: '2615', img: null }, { char: '🍵', code: '1F375', img: null },
+    { char: '🍺', code: '1F37A', img: null }, { char: '🍕', code: '1F355', img: null },
+    { char: '🍎', code: '1F34E', img: null }, { char: '🌙', code: '1F319', img: null },
+    { char: '☀️', code: '2600', img: null }, { char: '☁️', code: '2601', img: null },
+    { char: '🌧️', code: '1F327', img: null }, { char: '❄️', code: '2744', img: null },
+    { char: '🎵', code: '1F3B5', img: null }, { char: '🎮', code: '1F3AE', img: null },
+    { char: '📷', code: '1F4F7', img: null }, { char: '🎨', code: '1F3A8', img: null },
+    { char: '📚', code: '1F4DA', img: null }, { char: '⏰', code: '23F0', img: null },
+    { char: '💤', code: '1F4A4', img: null }, { char: '👋', code: '1F44B', img: null },
+    { char: '🤗', code: '1F917', img: null }, { char: '🫶', code: '1FAF6', img: null }
+];
+var emojiPanelOpen = false;
+
+function renderEmojiPanel() {
+    var grid = document.getElementById('wbEmojiGrid');
+    if (!grid) return;
+    grid.textContent = '';
+    WB_EMOJI_LIST.forEach(function (item) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wb-emoji-item';
+        btn.title = item.code || '';
+        btn.setAttribute('aria-label', item.code || 'emoji');
+        if (item.img) {
+            var img = document.createElement('img');
+            img.src = item.img;
+            img.alt = item.char || '';
+            img.loading = 'lazy';
+            btn.appendChild(img);
+        } else {
+            btn.textContent = item.char;
+        }
+        btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            insertEmojiAtCursor(item.char || '');
+        });
+        grid.appendChild(btn);
+    });
+}
+
+// 插入到 CodeMirror 光标处；编辑器降级时插入 textarea 光标处
+function insertEmojiAtCursor(char) {
+    if (!char) return;
+    if (!editorFallbackActive && editor && editor.cm && typeof editor.cm.replaceSelection === 'function') {
+        editor.cm.replaceSelection(char);
+        editor.cm.focus();
+        return;
+    }
+    var textarea = document.getElementById('content');
+    if (!textarea) return;
+    var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+    var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : start;
+    textarea.value = textarea.value.slice(0, start) + char + textarea.value.slice(end);
+    var pos = start + char.length;
+    try { textarea.setSelectionRange(pos, pos); } catch (e) { /* 忽略 */ }
+    textarea.focus();
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function setEmojiPanelOpen(open) {
+    var panel = document.getElementById('wbEmojiPanel');
+    var btn = document.getElementById('wbEmojiBtn');
+    if (!panel || !btn) return;
+    emojiPanelOpen = !!open;
+    panel.hidden = !emojiPanelOpen;
+    btn.setAttribute('aria-expanded', emojiPanelOpen ? 'true' : 'false');
+    btn.classList.toggle('is-active', emojiPanelOpen);
+}
+
+function initEmojiPanel() {
+    var btn = document.getElementById('wbEmojiBtn');
+    var panel = document.getElementById('wbEmojiPanel');
+    if (!btn || !panel) return;
+    renderEmojiPanel();
+    btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        setEmojiPanelOpen(!emojiPanelOpen);
+    });
+    // 点面板外部关闭
+    document.addEventListener('click', function (e) {
+        if (!emojiPanelOpen) return;
+        var target = e.target;
+        if (panel.contains(target) || btn.contains(target)) return;
+        setEmojiPanelOpen(false);
+    });
+    // Esc 关闭
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && emojiPanelOpen) {
+            setEmojiPanelOpen(false);
+            btn.focus();
+        }
+    });
+    // 窗口尺寸变化时关闭面板，避免定位错位
+    window.addEventListener('resize', function () {
+        if (emojiPanelOpen) setEmojiPanelOpen(false);
     });
 }
 
@@ -1328,6 +1853,7 @@ function initWriteBlogPage() {
     initTagSelector();
     initCoverUpload();
     initDraft();
+    initEmojiPanel();
 
     var form = document.getElementById('publishForm');
     if (form) form.addEventListener('submit', handlePublishSubmit);
