@@ -66,32 +66,64 @@
 
     // ---------- 2. Mermaid 流程图 ----------
 
-    function renderMermaid(root) {
-        if (typeof mermaid === 'undefined') return;
-        try {
-            // 先把 Markdown 原生 mermaid 代码块换成 mermaid 容器，再统一渲染
-            root.querySelectorAll('pre code.language-mermaid').forEach(function (block) {
-                var pre = block.parentElement;
-                if (!pre || !pre.parentElement) return;
-                var div = document.createElement('div');
-                div.className = 'mermaid';
-                div.textContent = block.textContent;
-                pre.parentElement.replaceChild(div, pre);
-            });
+    // 按需加载：只有正文里真的有 ```mermaid 代码块时才去加载 mermaid（约 3MB）
+    // 绝大多数文章不含流程图，避免每个阅读页都白下载一个重型库
+    var MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js';
+    var mermaidLoading = null;
 
-            mermaid.initialize({
-                startOnLoad: false,
-                // 跟随站点主题，避免亮色页面里出现一块深色流程图
-                theme: isLightTheme() ? 'default' : 'dark'
-            });
-            var run = mermaid.run();
-            // run() 异步执行，异常通过 Promise 抛出，这里补 catch 避免未处理的 rejection
-            if (run && typeof run.catch === 'function') {
-                run.catch(function (e) { console.warn('Mermaid 渲染失败，已跳过:', e); });
+    function loadMermaid() {
+        if (typeof mermaid !== 'undefined') return Promise.resolve();
+        if (mermaidLoading) return mermaidLoading;
+        mermaidLoading = new Promise(function (resolve, reject) {
+            var script = document.createElement("script");
+            script.src = MERMAID_CDN;
+            script.async = true;
+            var timer = setTimeout(function () { reject(new Error("加载超时")); }, 10000);
+            script.onload = function () {
+                clearTimeout(timer);
+                if (typeof mermaid !== 'undefined') resolve();
+                else reject(new Error("mermaid 未定义"));
+            };
+            script.onerror = function () {
+                clearTimeout(timer);
+                reject(new Error("脚本加载失败"));
+            };
+            document.head.appendChild(script);
+        });
+        return mermaidLoading;
+    }
+
+    function renderMermaid(root) {
+        var codeBlocks = root.querySelectorAll('pre code.language-mermaid');
+        if (!codeBlocks.length) return; // 没有流程图：完全不加载 mermaid
+        loadMermaid().then(function () {
+            try {
+                // 先把 Markdown 原生 mermaid 代码块换成 mermaid 容器，再统一渲染
+                root.querySelectorAll('pre code.language-mermaid').forEach(function (block) {
+                    var pre = block.parentElement;
+                    if (!pre || !pre.parentElement) return;
+                    var div = document.createElement("div");
+                    div.className = "mermaid";
+                    div.textContent = block.textContent;
+                    pre.parentElement.replaceChild(div, pre);
+                });
+
+                mermaid.initialize({
+                    startOnLoad: false,
+                    // 跟随站点主题，避免亮色页面里出现一块深色流程图
+                    theme: isLightTheme() ? 'default' : 'dark'
+                });
+                var run = mermaid.run();
+                // run() 异步执行，异常通过 Promise 抛出，这里补 catch 避免未处理的 rejection
+                if (run && typeof run.catch === 'function') {
+                    run.catch(function (e) { console.warn('Mermaid 渲染失败，已跳过:', e); });
+                }
+            } catch (e) {
+                console.warn('Mermaid 渲染失败，已跳过:', e);
             }
-        } catch (e) {
-            console.warn('Mermaid 渲染失败，已跳过:', e);
-        }
+        }).catch(function (e) {
+            console.warn('Mermaid 加载失败，已跳过流程图渲染:', e);
+        });
     }
 
     // ---------- 3. emoji 短码 ----------
