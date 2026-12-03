@@ -75,6 +75,24 @@ class BlogHtmlUtilTest {
         assertTrue(doc.text().contains("$$\\frac{1}{2}$$"));
     }
 
+    // ---------- 换行：单个回车显示为 <br>，空行仍是新段落 ----------
+
+    @Test
+    void shouldRenderSingleEnterAsLineBreak() {
+        String html = BlogHtmlUtil.toHtml("第一行\n第二行");
+        Document doc = Jsoup.parseBodyFragment(html);
+        assertEquals(1, doc.select("p").size(), "单个回车不应拆成两个段落");
+        assertTrue(doc.selectFirst("p").select("br").size() >= 1, "单个回车应输出 <br> 换行");
+        assertTrue(doc.text().contains("第一行 第二行") || doc.text().contains("第一行第二行"));
+    }
+
+    @Test
+    void shouldSplitParagraphOnBlankLine() {
+        String html = BlogHtmlUtil.toHtml("第一段\n\n第二段");
+        Document doc = Jsoup.parseBodyFragment(html);
+        assertEquals(2, doc.select("p").size(), "空行应拆成两个段落");
+    }
+
     // ---------- MD-01：水平分割线 ----------
 
     @Test

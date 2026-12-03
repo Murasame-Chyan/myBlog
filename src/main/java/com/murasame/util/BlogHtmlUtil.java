@@ -52,6 +52,9 @@ public class BlogHtmlUtil {
 
 	private static final HtmlRenderer RENDERER = HtmlRenderer.builder()
 			.extensions(EXTENSIONS)
+			// Markdown 标准里单个换行只是软换行（渲染成空格），用户在编辑器里按回车换行会看不到效果；
+			// 这里把软换行渲染成 <br>，让“回车换行”与直觉一致；空行仍然是分段（<p>），多个空行会合并。
+			.softbreak("<br />")
 			.build();
 
 	// 扩展的 Safelist，允许更多标签（流程图、时序图、数学公式的容器元素）
