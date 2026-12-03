@@ -706,11 +706,7 @@ hr {
     color: var(--text-primary);
     line-height: 1.75;
     font-size: 16px;
-    /* 阅读宽度：正文最长 800px 并水平居中，超宽屏下保持舒适行长 */
-    max-width: 800px;
-    margin: 0 auto;
-    /* 不绘制卡片外框：正文直接落在页面背景上，标题/meta/正文左边缘保持对齐。
-       若后续觉得背景图上文字对比不够，可改为全页面遮罩，而不是正文单独加框。 */
+    /* 恢复原版版式：正文不再单独限宽，与封面卡片一样占满 Bootstrap 容器内容区 */
     /* 超长 URL / 连续字符串在窄屏下强制换行，避免正文撑出横向滚动条 */
     overflow-wrap: break-word;
 }
@@ -1093,18 +1089,7 @@ hr {
     border-bottom-color: var(--accent);
 }
 
-/* 阅读页正文限宽后，标题/meta/作者/标签/封面也限宽居中，避免与正文左边缘不齐 */
-#textTitle,
-.blog-meta-row,
-.author-detail-row,
-.blog-tags-row,
-.blog-cover-card {
-    max-width: 800px;
-    margin-left: auto;
-    margin-right: auto;
-}
-
-/* 超长块级公式在正文内横向滚动，避免撑破 800px 阅读区 */
+/* 超长块级公式在正文内横向滚动，避免撑破正文容器 */
 .blog-content .katex-display {
     overflow-x: auto;
     overflow-y: hidden;
