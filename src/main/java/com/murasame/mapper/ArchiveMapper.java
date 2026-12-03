@@ -23,13 +23,20 @@ public interface ArchiveMapper {
 			" FROM blogsBin b LEFT JOIN users u ON b.u_id=u.id WHERE b.u_id=#{uId} ORDER BY deleted_at DESC LIMIT 5")
 	List<BlogBriefVO> getRecent5ArchivesBrief(@Param("uId") Long uId);
 
-	@Select("SELECT COUNT(*) FROM blogsBin WHERE u_id=#{uId}")
-	long getTotalArchiveCount(@Param("uId") Long uId);
+	@Select("<script>" +
+			"SELECT COUNT(*) FROM blogsBin b WHERE b.u_id=#{uId} " +
+			"<if test='keyword != null and keyword != \"\"'>AND b.title LIKE CONCAT('%',#{keyword},'%') </if>" +
+			"</script>")
+	long getTotalArchiveCount(@Param("uId") Long uId, @Param("keyword") String keyword);
 
 	@ResultMap("archiveResultMap")
-	@Select("SELECT b.id, b.u_id, b.title, LEFT(b.content, 500) AS brief, b.created_at AS created_at, b.updated_at AS updated_at, u.nickname AS author, u.avatar AS author_avatar, b.t_id" +
-			" FROM blogsBin b LEFT JOIN users u ON b.u_id=u.id WHERE b.u_id=#{uId} ORDER BY deleted_at DESC LIMIT #{pageSize} OFFSET #{offset}")
-	List<BlogBriefVO> getArchivesByPage(@Param("uId") Long uId, int pageSize, int offset);
+	@Select("<script>" +
+			"SELECT b.id, b.u_id, b.title, LEFT(b.content, 500) AS brief, b.created_at AS created_at, b.updated_at AS updated_at, u.nickname AS author, u.avatar AS author_avatar, b.t_id" +
+			" FROM blogsBin b LEFT JOIN users u ON b.u_id=u.id WHERE b.u_id=#{uId} " +
+			"<if test='keyword != null and keyword != \"\"'>AND b.title LIKE CONCAT('%',#{keyword},'%') </if>" +
+			"ORDER BY deleted_at DESC LIMIT #{pageSize} OFFSET #{offset}" +
+			"</script>")
+	List<BlogBriefVO> getArchivesByPage(@Param("uId") Long uId, @Param("keyword") String keyword, int pageSize, int offset);
 
 	@Results({
 		@Result(property = "id", column = "id"),

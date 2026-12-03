@@ -39,6 +39,7 @@ public class ArchiveController {
 	public String archives(Model model,
 	                       @RequestParam(defaultValue = "1") int page,
 	                       @RequestParam(defaultValue = "5") int pageSize,
+	                       @RequestParam(required = false) String keyword,
 	                       HttpServletRequest request) {
 		Users currentUser = authHelper.getCurrentUser(request);
 		if (currentUser == null) {
@@ -46,8 +47,10 @@ public class ArchiveController {
 		}
 		Long uId = currentUser.getId();
 
-		List<BlogBriefVO> archiveBrief = archiveService.getArchivesByPage(page, pageSize, uId);
-		long totalArchives = archiveService.getTotalArchiveCount(uId);
+		// 关键词先 trim，空白视作未搜索，避免 "   " 变成全空格 LIKE 查询
+		String normalizedKeyword = (keyword == null || keyword.isBlank()) ? null : keyword.trim();
+		List<BlogBriefVO> archiveBrief = archiveService.getArchivesByPage(page, pageSize, uId, normalizedKeyword);
+		long totalArchives = archiveService.getTotalArchiveCount(uId, normalizedKeyword);
 		int totalPages = (int) Math.ceil((double) totalArchives / pageSize);
 		List<Tag> allTags = tagService.getAllTags();
 
@@ -57,6 +60,8 @@ public class ArchiveController {
 		model.addAttribute("totalArchives", totalArchives);
 		model.addAttribute("totalPages", totalPages);
 		model.addAttribute("allTags", allTags);
+		// 搜索关键词回填到模板（无关键词时为空串）
+		model.addAttribute("keyword", normalizedKeyword != null ? normalizedKeyword : "");
 		return "archives";
 	}
 
@@ -100,6 +105,8 @@ public class ArchiveController {
 		model.addAttribute("totalPages", 1);
 		model.addAttribute("allTags", allTags);
 		model.addAttribute("selectedTagId", id);
+		// 标签视图下没有关键词搜索，回填空串保持模板一致
+		model.addAttribute("keyword", "");
 		return "archives";
 	}
 }

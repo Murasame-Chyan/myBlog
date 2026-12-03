@@ -1,6 +1,11 @@
-#textContent, #textTitle {
-    white-space: pre-wrap;  /* 读取文本时保留空格与换行，自动换行 */
+/* 标题内可能含手动换行：保留 pre-wrap */
+#textTitle {
+    white-space: pre-wrap;
 }
+
+/* 正文由服务端渲染成 HTML，块级标签之间天然存在换行与缩进；
+   若继续按 pre-wrap 渲染，会在每个块之间多出一个空行，把段间距放大一倍。
+   因此 #textContent 不再保留 pre-wrap，由下方 common.css 的正文排版规则控制节奏。 */
 
 /* 封面图片 —— 卡片画框式 */
 .blog-cover-card {
